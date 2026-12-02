@@ -28,21 +28,20 @@
     <!-- Layout Styles _____ Begin -->
     <!-- Card Styles need to be applied to the card directly.-->
     <style name="MainViewToolbar">
-        <item name="cardBackgroundColor">?attr/colorPrimary</item>
-        <item name="android:textColor">?attr/colorOnSecondary</item>
-        <item name="android:tint">?attr/colorOnSecondary</item>
-        <item name="tint">?attr/colorOnSecondary</item>
-        <item name="iconTint">?attr/colorOnSecondary</item>
-        <item name="actionMenuTextColor">?attr/colorOnSecondary</item>
-        <item name="android:actionMenuTextColor">?attr/colorOnSecondary</item>
+        <item name="cardBackgroundColor">?attr/colorSurface</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:tint">?attr/colorOnSurface</item>
+        <item name="tint">?attr/colorOnSurface</item>
+        <item name="iconTint">?attr/colorOnSurface</item>
+        <item name="actionMenuTextColor">?attr/colorOnSurface</item>
+        <item name="android:actionMenuTextColor">?attr/colorOnSurface</item>
         <item name="popupTheme">@style/MainViewToolbarOverflowMenu</item>
-        <item name="android:textColorPrimary">?attr/colorOnSecondary</item>
+        <item name="android:textColorPrimary">?attr/colorOnSurface</item>
     </style>
 
-    <style name="MainViewToolbarOverflowMenu" parent="ThemeOverlay.AppCompat.Dark.ActionBar">
-        <item name="android:colorBackground">?attr/colorSecondary</item>
-        <item name="android:textColor">?attr/colorSecondary</item>
-        <item name="android:textColorPrimary">?attr/colorSecondary</item>
+    <style name="MainViewToolbarOverflowMenu" parent="ThemeOverlay.Material3">
+        <item name="popupMenuStyle">@style/Widget.CloudBridge.PopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.CloudBridge.PopupMenu.Overflow</item>
     </style>
 
     <style name="FloatingActionButtonMulti">
@@ -68,7 +67,6 @@
 
     <style name="SettingsTheme">
         <item name="android:textColor">?attr/colorOnBackground</item>
-        <item name="android:tint">?attr/colorOnBackground</item>
     </style>
 
     <!-- Card Styles need to be applied to the card directly.-->
@@ -79,20 +77,36 @@
     </style>
 
     <style name="SecondaryCardStyle">
-        <item name="cardBackgroundColor">?attr/colorSecondaryContainer</item>
-        <item name="android:textColor">?attr/colorOnSecondaryContainer</item>
-        <item name="android:tint">?attr/colorOnSecondaryContainer</item>
+        <item name="cardBackgroundColor">?attr/colorSurfaceContainerLow</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:tint">?attr/colorOnSurface</item>
     </style>
 
-    <style name="RoundedCornersDialog" parent="@style/MaterialAlertDialog.MaterialComponents">
+    <style name="Widget.CloudBridge.AboutCard" parent="Widget.Material3.CardView.Filled">
+        <item name="cardBackgroundColor">?attr/colorSurfaceContainerLow</item>
+        <item name="cardCornerRadius">24dp</item>
+        <item name="contentPadding">@dimen/cardPadding</item>
+    </style>
+
+    <style name="RoundedCornersDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="alertDialogStyle">@style/MaterialAlertDialog.CloudBridge.Rounded</item>
+    </style>
+    <style name="MaterialAlertDialog.CloudBridge.Rounded" parent="@style/MaterialAlertDialog.Material3">
         <item name="shapeAppearanceOverlay">@style/ShapeAppearanceOverlay.Dialog.Rounded</item>
-        <item name="android:padding">@dimen/dialogPadding</item>
     </style>
     <style name="ShapeAppearanceOverlay.Dialog.Rounded" parent="">
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">@dimen/dialogCornerRadius</item>
     </style>
     <style name="BreadcrumbText" parent="">
-        <item name="android:textColor">@color/md_theme_light_background</item>
+        <item name="android:textColor">?attr/colorOnPrimaryContainer</item>
+    </style>
+
+    <!-- Splash screen entry theme (androidx.core:core-splashscreen). MainActivity calls
+         SplashScreen.installSplashScreen(this); postSplashScreenTheme restores the real theme. -->
+    <style name="Theme.App.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_screen_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

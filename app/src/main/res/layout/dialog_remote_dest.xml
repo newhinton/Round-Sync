@@ -12,40 +12,37 @@
         android:id="@+id/appBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
+        android:background="@android:color/transparent"
         app:elevation="0dp">
 
-        <com.google.android.material.card.MaterialCardView
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="4dp"
-            app:cardBackgroundColor="?attr/colorPrimary"
-            android:theme="@style/MainViewToolbar"
-            app:cardCornerRadius="36dp"
-            app:cardElevation="2dp"
-            app:strokeWidth="0dp">
+            android:minHeight="?attr/actionBarSize"
+            android:background="?attr/colorSurface">
 
-            <androidx.appcompat.widget.Toolbar
+            <com.google.android.material.appbar.MaterialToolbar
                 android:id="@+id/toolbar"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
+                android:layout_height="?attr/actionBarSize"
+                android:background="@android:color/transparent"
+                app:titleTextColor="?attr/colorOnSurface"
+                app:navigationIconTint="?attr/colorOnSurface" />
 
             <RelativeLayout
                 android:id="@+id/previous_dir"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:orientation="vertical">
+                android:layout_height="?attr/actionBarSize"
+                android:background="?attr/selectableItemBackground">
 
                 <ImageView
                     android:id="@+id/previous_dir_icon"
                     android:layout_width="wrap_content"
                     android:layout_height="match_parent"
                     android:contentDescription="@string/file_icon"
-                    android:paddingLeft="16dp"
-                    android:paddingRight="16dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    app:tint="?attr/colorOnSurface"
                     android:src="@drawable/ic_arrow_back" />
 
                 <LinearLayout
@@ -65,6 +62,7 @@
                         android:fontFamily="sans-serif"
                         android:singleLine="true"
                         android:textAppearance="?attr/textAppearanceListItem"
+                        android:textColor="?attr/colorOnSurface"
                         android:textSize="16sp"
                         tools:text="Previous" />
                 </LinearLayout>
@@ -76,7 +74,7 @@
                     android:background="@color/dividerColor" />
             </RelativeLayout>
 
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
 
     </com.google.android.material.appbar.AppBarLayout>
 
@@ -110,6 +108,14 @@
     <include
         android:id="@+id/empty_folder_view"
         layout="@layout/empty_directory_state"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center"
+        android:visibility="invisible" />
+
+    <include
+        android:id="@+id/no_search_results_view"
+        layout="@layout/no_search_results"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_gravity="center"

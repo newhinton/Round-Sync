@@ -3,6 +3,7 @@ package io.github.x0b.safdav.xml;
 import android.util.Log;
 import android.util.TimingLogger;
 
+import androidx.annotation.VisibleForTesting;
 import org.xmlpull.v1.XmlSerializer;
 
 import java.io.IOException;
@@ -24,7 +25,7 @@ public class XmlResponseSerialization {
      * @param item - the {@link SafItem} to serialize
      * @return XML as String
      */
-    public String propFindSerialize(SafItem item, String baseUrl) {
+    public String propFindSerialize(SafItem item, String baseUrl, int requestedDepth) {
         timings = new TimingLogger(TAG, "propSerializer");
         StringBuilder b = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
         timings.addSplit("onBeforeWriteCollection");
@@ -32,7 +33,7 @@ public class XmlResponseSerialization {
             Log.w(TAG, "Base Url was: " + baseUrl +", appended '/'");
             baseUrl += "/";
         }
-        writeResponseElement(b, item, 1, baseUrl, item.isCollection());
+        writeResponseElement(b, item, requestedDepth == 0 ? 0 : 1, baseUrl, true);
         timings.addSplit("onAfterWriteCollection");
         b.append("</D:multistatus>");
         timings.dumpToLog();
@@ -43,7 +44,7 @@ public class XmlResponseSerialization {
         if(child.isCollection()){
             writeCollection(sb, child, depth, baseUrl, flattenUrl);
         } else {
-            writeElement(sb, child, baseUrl);
+            writeElement(sb, child, baseUrl, flattenUrl);
         }
     }
 
@@ -51,7 +52,7 @@ public class XmlResponseSerialization {
         timings.addSplit("writing collection");
         sb.append("<D:response><D:href>")
                 .append(baseUrl)
-                .append(flattenUrl && depth == 1 ? "" : child.getLink())
+                .append(flattenUrl ? "" : child.getLink())
                 .append("</D:href><D:propstat><D:status>")
                 .append(child.getStatus())
                 .append("</D:status><D:prop><D:getcontenttype/><D:getlastmodified>")
@@ -68,35 +69,36 @@ public class XmlResponseSerialization {
         if(depth >= 1 && child.isCollection()){
             timings.addSplit("writing child");
             for(SafItem grandChild : child.getChildren()){
-                writeResponseElement(sb, grandChild, depth-1, baseUrl, flattenUrl);
+                writeResponseElement(sb, grandChild, depth-1, baseUrl, false);
             }
         }
     }
 
-    private void writeElement(StringBuilder sb, SafItem child, String baseUrl){
+    private void writeElement(StringBuilder sb, SafItem child, String baseUrl, boolean flattenUrl){
         timings.addSplit("start:child");
         sb.append("<D:response><D:href>")
                 .append(baseUrl)
-                .append(timed(child.getLink()))
+                .append(flattenUrl ? "" : timed(child.getLink()))
                 .append("</D:href><D:propstat><D:status>")
-                .append(timed(child.getStatus()))
+                .append(timed(xmlEscape(child.getStatus())))
                 .append("</D:status><D:prop><D:getcontenttype>")
-                .append(timed(child.getContentType()))
+                .append(timed(xmlEscape(child.getContentType())))
                 .append("</D:getcontenttype><D:getlastmodified>")
-                .append(timed(child.getLastModified()))
+                .append(timed(xmlEscape(child.getLastModified())))
                 .append("</D:getlastmodified><D:lockdiscovery/><D:ishidden>0</D:ishidden><D:getetag>")
-                .append(timed(child.getETag()))
+                .append(timed(xmlEscape(child.getETag())))
                 .append("</D:getetag><D:displayname>")
                 .append(timed(xmlEscape(child.getName())))
                 .append("</D:displayname><D:getcontentlanguage/><D:getcontentlength>")
-                .append(timed(child.getContentLength()))
+                .append(timed(xmlEscape(child.getContentLength())))
                 .append("</D:getcontentlength><D:iscollection>0</D:iscollection><D:creationdate>")
-                .append(timed(child.getCreationDate()))
+                .append(timed(xmlEscape(child.getCreationDate())))
                 .append("</D:creationdate><D:resourcetype/></D:prop></D:propstat></D:response>");
         timings.addSplit("end:child");
     }
 
-    private String xmlEscape(String input){
+    @VisibleForTesting
+    public static String xmlEscape(String input){
         if(input == null)
             return "";
         char[] problems = {'"', '\'', '<', '>', '&'};

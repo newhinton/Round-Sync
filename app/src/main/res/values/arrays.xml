@@ -39,17 +39,49 @@
         <item>@string/auto_theme</item>
         <item>@string/dark_theme</item>
         <item>@string/light_theme</item>
+        <item>@string/amoled_theme</item>
     </array>
 
     <string-array name="theme_ids">
         <item>0</item>
         <item>1</item>
         <item>2</item>
+        <item>3</item>
     </string-array>
 
     <string-array name="filesize_selector">
         <item>B</item>
         <item>KB</item>
         <item>MB</item>
+    </string-array>
+
+    <string-array name="transfers_entries">
+        <item>1</item>
+        <item>2</item>
+        <item>4</item>
+        <item>8</item>
+    </string-array>
+
+    <string-array name="transfers_values">
+        <item>1</item>
+        <item>2</item>
+        <item>4</item>
+        <item>8</item>
+    </string-array>
+
+    <string-array name="task_transfers_entries">
+        <item>@string/task_edit_transfers_default</item>
+        <item>1</item>
+        <item>2</item>
+        <item>4</item>
+        <item>8</item>
+    </string-array>
+
+    <string-array name="task_transfers_values">
+        <item>-1</item>
+        <item>1</item>
+        <item>2</item>
+        <item>4</item>
+        <item>8</item>
     </string-array>
 </resources>

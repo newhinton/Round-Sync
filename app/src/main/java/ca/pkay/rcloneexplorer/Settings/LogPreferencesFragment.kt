@@ -9,8 +9,8 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
-import de.felixnuesse.extract.extensions.tag
-import de.felixnuesse.extract.settings.preferences.ButtonPreference
+import de.schuelken.cloudbridge.extensions.tag
+import de.schuelken.cloudbridge.settings.preferences.ButtonPreference
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -26,6 +26,11 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         requireActivity().title = getString(R.string.logging_settings_header)
 
+        findPreference<Preference>("open_logs")?.setOnPreferenceClickListener {
+            (requireActivity() as ca.pkay.rcloneexplorer.Activities.SettingsActivity).showLogs()
+            true
+        }
+
         val sigkill = findPreference<Preference>("TempKeySigquit") as ButtonPreference
         sigkill.setButtonText(getString(R.string.pref_send_sigquit_button))
         sigkill.setButtonOnClick {
@@ -35,8 +40,13 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
     }
 
 
+    override fun onResume() {
+        super.onResume()
+        requireActivity().title = getString(R.string.logging_settings_header)
+    }
+
     private fun sigquitAll() {
-        Toast.makeText(context, "Round Sync: Stopping everything", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, getString(R.string.stopping_everything), Toast.LENGTH_LONG).show()
         try {
             val runtime = Runtime.getRuntime()
             val process = runtime.exec("ps")

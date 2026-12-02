@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.RecyclerViewAdapters;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
@@ -17,8 +18,13 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.model.GlideUrl;
+import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.RequestOptions;
+import com.bumptech.glide.request.target.Target;
+import androidx.annotation.Nullable;
 
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -29,6 +35,7 @@ import ca.pkay.rcloneexplorer.Items.FileItem;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.util.FLog;
+import de.schuelken.cloudbridge.search.SearchEngine;
 import io.github.x0b.safdav.SafAccessProvider;
 import io.github.x0b.safdav.file.FileAccessError;
 
@@ -49,6 +56,13 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
     private boolean wrapFileNames;
     private Context context;
     private long sizeLimit;
+    private String searchQuery = "";
+    private boolean showSearchPath = false;
+
+    public void setSearchDisplay(String query, boolean showPath) {
+        this.searchQuery = query != null ? query : "";
+        this.showSearchPath = showPath;
+    }
 
     public interface OnClickListener {
         void onFileClicked(FileItem fileItem);
@@ -89,6 +103,9 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         final FileItem item = files.get(position);
 
         holder.fileItem = item;
+        Glide.with(context).clear(holder.fileIcon);
+        holder.fileIcon.setImageTintList(holder.fileIconTint);
+        holder.fileIcon.setImageResource(R.drawable.ic_file);
         if (item.isDir()) {
             holder.dirIcon.setVisibility(View.VISIBLE);
             holder.fileIcon.setVisibility(View.GONE);
@@ -103,10 +120,10 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         }
 
         if (showThumbnails && !item.isDir()) {
-            String server = "http://127.0.0.1:29179/";
             boolean localLoad = item.getRemote().getType() == RemoteItem.SAFW;
             String mimeType = item.getMimeType();
             if ((mimeType.startsWith("image/") || mimeType.startsWith("video/")) && item.getSize() <= sizeLimit) {
+                holder.fileIcon.setImageTintList(null);
                 RequestOptions glideOption = new RequestOptions()
                         .centerCrop()
                         .diskCacheStrategy(DiskCacheStrategy.ALL)
@@ -115,13 +132,27 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
                     bindSafFile(holder, item, glideOption);
                 } else {
                     String[] serverParams = listener.getThumbnailServerParams();
+                    if (serverParams == null || serverParams.length < 2
+                            || serverParams[0] == null || serverParams[0].isEmpty()
+                            || serverParams[1] == null || serverParams[1].isEmpty()) {
+                        return;
+                    }
+                    int serverPort;
+                    try {
+                        serverPort = Integer.parseInt(serverParams[1]);
+                    } catch (NumberFormatException e) {
+                        return;
+                    }
+                    if (serverPort <= 0) {
+                        return;
+                    }
                     String hiddenPath = serverParams[0];
-                    int serverPort = Integer.parseInt(serverParams[1]);
                     String url = "http://127.0.0.1:" + serverPort + "/" + hiddenPath + '/' + item.getPath();
                     Glide
                             .with(context)
                             .load(new PersistentGlideUrl(url))
                             .apply(glideOption)
+                            .listener(thumbnailTintListener(holder))
                             .thumbnail(0.1f)
                             .into(holder.fileIcon);
                 }
@@ -132,14 +163,30 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         }
 
         RemoteItem itemRemote = item.getRemote();
-        if (!itemRemote.isDirectoryModifiedTimeSupported() && item.isDir()) {
+        if (showSearchPath) {
+            holder.fileModTime.setVisibility(View.VISIBLE);
+            String path = item.getPath() != null ? item.getPath() : "";
+            int lastSlash = path.lastIndexOf('/');
+            String parentPath = lastSlash > 0 ? path.substring(0, lastSlash) : "/";
+            String remotePrefix = itemRemote != null ? itemRemote.getDisplayName() + ": " : "";
+            holder.fileModTime.setText(remotePrefix + parentPath);
+        } else if (!itemRemote.isDirectoryModifiedTimeSupported() && item.isDir()) {
             holder.fileModTime.setVisibility(View.GONE);
         } else {
             holder.fileModTime.setVisibility(View.VISIBLE);
             holder.fileModTime.setText(item.getHumanReadableModTime());
         }
-        
-        holder.fileName.setText(item.getName());
+
+        if (searchQuery != null && !searchQuery.isEmpty()) {
+            int highlightColor = com.google.android.material.color.MaterialColors.getColor(
+                    holder.fileName,
+                    com.google.android.material.R.attr.colorPrimaryContainer,
+                    0x40FFD54F
+            );
+            holder.fileName.setText(SearchEngine.highlightMatch(item.getName(), searchQuery, highlightColor));
+        } else {
+            holder.fileName.setText(item.getName());
+        }
 
         if (isInSelectMode) {
             if (selectedItems.contains(item)) {
@@ -207,12 +254,30 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
                     .with(context)
                     .load(contentUri)
                     .apply(glideOption)
+                    .listener(thumbnailTintListener(holder))
                     .thumbnail(0.1f)
                     .into(holder.fileIcon);
         } catch (FileAccessError e) {
             FLog.e(TAG, "onBindViewHolder: SAF error", e);
+            holder.fileIcon.setImageTintList(holder.fileIconTint);
             holder.fileIcon.setImageResource(R.drawable.ic_file);
         }
+    }
+
+    private RequestListener<Drawable> thumbnailTintListener(ViewHolder holder) {
+        return new RequestListener<Drawable>() {
+            @Override
+            public boolean onLoadFailed(@Nullable GlideException error, Object model, Target<Drawable> target, boolean first) {
+                holder.fileIcon.setImageTintList(holder.fileIconTint);
+                return false;
+            }
+
+            @Override
+            public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource source, boolean first) {
+                holder.fileIcon.setImageTintList(null);
+                return false;
+            }
+        };
     }
 
     private static class PersistentGlideUrl extends GlideUrl {
@@ -428,7 +493,10 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
     }
 
     private int getSelectionBackgroundColor() {
-        return context.getColor(R.color.selectedItem);
+        return com.google.android.material.color.MaterialColors.getColor(
+                context,
+                com.google.android.material.R.attr.colorSecondaryContainer,
+                context.getColor(R.color.selectedItem));
     }
 
     private void onLongClickAction(FileItem item, ViewHolder holder) {
@@ -454,6 +522,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         public final View view;
         public final View icons;
         public final ImageView fileIcon;
+        public final android.content.res.ColorStateList fileIconTint;
         public final ImageView dirIcon;
         public final TextView fileName;
         public final TextView fileModTime;
@@ -467,6 +536,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
             this.view = itemView;
             this.icons = view.findViewById(R.id.icons);
             this.fileIcon = view.findViewById(R.id.file_icon);
+            this.fileIconTint = fileIcon.getImageTintList();
             this.dirIcon = view.findViewById(R.id.dir_icon);
             this.fileName = view.findViewById(R.id.file_name);
             this.fileModTime = view.findViewById(R.id.file_modtime);

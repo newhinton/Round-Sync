@@ -20,7 +20,6 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Menu;
 import android.view.MenuItem;
-import android.view.SubMenu;
 import android.view.View;
 import android.widget.Toast;
 
@@ -30,6 +29,7 @@ import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
@@ -37,6 +37,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.preference.PreferenceManager;
 
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationView;
 
@@ -58,19 +59,21 @@ import java.util.UUID;
 import ca.pkay.rcloneexplorer.AppShortcutsHelper;
 import ca.pkay.rcloneexplorer.BuildConfig;
 import ca.pkay.rcloneexplorer.Database.json.Importer;
+import ca.pkay.rcloneexplorer.workmanager.SessionGuardianScheduler;
 import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup;
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs;
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog;
 import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog;
 import ca.pkay.rcloneexplorer.Fragments.FileExplorerFragment;
-import ca.pkay.rcloneexplorer.Fragments.LogFragment;
 import ca.pkay.rcloneexplorer.Fragments.PermissionFragment;
+import ca.pkay.rcloneexplorer.Fragments.ProcessesFragment;
 import ca.pkay.rcloneexplorer.Fragments.RemotesFragment;
 import ca.pkay.rcloneexplorer.Fragments.TasksFragment;
 import ca.pkay.rcloneexplorer.Fragments.TriggerFragment;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
+import ca.pkay.rcloneexplorer.RemoteConfig.InternxtReauth;
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper;
 import ca.pkay.rcloneexplorer.RuntimeConfiguration;
 import ca.pkay.rcloneexplorer.Services.StreamingService;
@@ -79,8 +82,8 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.PermissionManager;
 import ca.pkay.rcloneexplorer.util.SharedPreferencesUtil;
-import de.felixnuesse.extract.updates.UpdateChecker;
-import es.dmoral.toasty.Toasty;
+import de.schuelken.cloudbridge.search.GlobalSearchFragment;
+import de.schuelken.cloudbridge.updates.UpdateChecker;
 import java9.util.stream.Stream;
 
 public class MainActivity extends AppCompatActivity
@@ -93,6 +96,9 @@ public class MainActivity extends AppCompatActivity
     public static final String MAIN_ACTIVITY_START_LOG = "MAIN_ACTIVITY_START_LOG";
     public static final String MAIN_ACTIVITY_START_IMPORT = "MAIN_ACTIVITY_START_IMPORT";
     public static final String MAIN_ACTIVITY_START_EXPORT = "MAIN_ACTIVITY_START_EXPORT";
+    public static final String MAIN_ACTIVITY_START_REAUTH = "MAIN_ACTIVITY_START_REAUTH";
+    public static final String EXTRA_INTERNAL_ACTION_TOKEN = "cb_internal_action_token";
+    public static final String INTERNAL_ACTION_TOKEN = UUID.randomUUID().toString();
     private static final int READ_REQUEST_CODE = 42; // code when opening rclone config file
     private static final int REQUEST_PERMISSION_CODE = 62; // code when requesting permissions
     private static final int REQUEST_PERMISSION_CODE_POST_NOTIFICATIONS = 63;
@@ -105,13 +111,12 @@ public class MainActivity extends AppCompatActivity
     private Fragment fragment;
     private Context context;
     private HashMap<Integer, RemoteItem> drawerPinnedRemoteIds;
-    private int availableDrawerPinnedRemoteId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
+        SplashScreen.installSplashScreen(this);
         ActivityHelper.applyTheme(this);
+        super.onCreate(savedInstanceState);
 
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
         boolean allPermissionsGranted = (new PermissionManager(this)).hasAllRequiredPermissions();
@@ -119,12 +124,12 @@ public class MainActivity extends AppCompatActivity
         if(!allPermissionsGranted || !completedIntroOnce) {
             startActivity(new Intent(this, OnboardingActivity.class));
             finish();
+            return;
         }
 
 
         context = this;
         drawerPinnedRemoteIds = new HashMap<>();
-        availableDrawerPinnedRemoteId = 2;
         setContentView(R.layout.activity_main);
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -132,6 +137,7 @@ public class MainActivity extends AppCompatActivity
         if (actionbar != null) {
             actionbar.setDisplayHomeAsUpEnabled(true);
             actionbar.setHomeAsUpIndicator(R.drawable.ic_menu);
+            actionbar.setHomeActionContentDescription(R.string.open_navigation_drawer);
         }
 
         drawer = findViewById(R.id.drawer_layout);
@@ -165,12 +171,7 @@ public class MainActivity extends AppCompatActivity
         } else if (rclone.isConfigEncrypted()) {
             askForConfigPassword();
         } else if (savedInstanceState != null) {
-            fragment = getSupportFragmentManager().findFragmentByTag(FILE_EXPLORER_FRAGMENT_TAG);
-            if (fragment instanceof FileExplorerFragment) {
-                FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
-                transaction.replace(R.id.flFragment, fragment, FILE_EXPLORER_FRAGMENT_TAG);
-                transaction.commit();
-            } else {
+            if (!restoreVisibleDestination()) {
                 startRemotesFragment();
             }
         } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
@@ -180,53 +181,90 @@ public class MainActivity extends AppCompatActivity
                 AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.getName());
                 startRemote(remoteItem, false);
             } else {
-                Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show();
+                Toast.makeText(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT).show();
                 finish();
             }
         } else {
             startRemotesFragment();
         }
 
-        if(MAIN_ACTIVITY_START_LOG.equals(intent.getAction())){
-            startLogFragment();
-        }
-
-        //todo: Migrate import and export out of the main activity
-        if(MAIN_ACTIVITY_START_IMPORT.equals(intent.getAction())){
-            startConfigImportFlow();
-        }
-
-        //todo: Migrate import and export out of the main activity
-        if(MAIN_ACTIVITY_START_EXPORT.equals(intent.getAction())){
-            startConfigExportFlow();
-        }
-
-        findViewById(R.id.navAbout).setOnClickListener(v -> {
-            Intent aboutIntent = new Intent(this, AboutActivity.class);
-            startActivity(aboutIntent);
-        });
-
-        findViewById(R.id.navSettings).setOnClickListener(v -> {
-            Intent settingsIntent = new Intent(this, SettingsActivity.class);
-            tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE);
-        });
+        handleIntentAction(intent);
 
         pinRemotesToDrawer();
         updatePermissionFragmentVisibility();
         TriggerService triggerService = new TriggerService(context);
         triggerService.queueTrigger();
 
+        // Schedule Session Guardian Worker for proactive session health monitoring
+        ca.pkay.rcloneexplorer.workmanager.SessionGuardianScheduler.schedule(this);
+
         (new UpdateChecker(this)).schedule();
+    }
+
+    /**
+     * Dispatches intent actions handled outside the normal UI flow (log/import/
+     * export views, and the Session Guardian "re-authenticate" deep link).
+     * Called from both {@link #onCreate} and {@link #onNewIntent}: the activity
+     * uses {@code launchMode="singleTop"}, so a notification tap while the app
+     * is already foregrounded delivers to {@code onNewIntent}, not onCreate.
+     */
+    private void handleIntentAction(@Nullable Intent intent) {
+        if (intent == null || intent.getAction() == null) {
+            return;
+        }
+        String action = intent.getAction();
+        boolean hasInternalToken = INTERNAL_ACTION_TOKEN.equals(intent.getStringExtra(EXTRA_INTERNAL_ACTION_TOKEN));
+        if (MAIN_ACTIVITY_START_LOG.equals(action) && hasInternalToken) {
+            Intent logsIntent = new Intent(this, SettingsActivity.class);
+            logsIntent.putExtra(SettingsActivity.EXTRA_OPEN_LOGS, true);
+            startActivity(logsIntent);
+        } else if (MAIN_ACTIVITY_START_IMPORT.equals(action) && hasInternalToken) {
+            //todo: Migrate import and export out of the main activity
+            startConfigImportFlow();
+        } else if (MAIN_ACTIVITY_START_EXPORT.equals(action) && hasInternalToken) {
+            //todo: Migrate import and export out of the main activity
+            startConfigExportFlow();
+        } else if (MAIN_ACTIVITY_START_REAUTH.equals(action) && hasInternalToken) {
+            handleReauthIntent(intent);
+        }
+    }
+
+    /**
+     * Deep-link handler for the "Session expired" notification: opens the
+     * remotes view and, if the named remote still exists and is an Internxt
+     * remote, kicks off {@link InternxtReauth} directly so the user does not
+     * have to find and long-press the remote themselves.
+     */
+    private void handleReauthIntent(@NonNull Intent intent) {
+        String remoteName = intent.getStringExtra(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME);
+        if (remoteName == null) {
+            startRemotesFragment();
+            return;
+        }
+        startRemotesFragment();
+        RemoteItem remoteItem = rclone.getRemoteItemFromName(remoteName);
+        if (remoteItem == null) {
+            Toast.makeText(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (remoteItem.isRemoteType(RemoteItem.INTERNXT)) {
+            // Run on the UI thread: InternxtReauth is an AsyncTask whose dialogs
+            // and ProgressDialog require an Activity context.
+            new InternxtReauth(this, rclone, remoteItem.getName()).executeOnExecutor(AsyncTask.SERIAL_EXECUTOR);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntentAction(intent);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         updatePermissionFragmentVisibility();
-        if(MAIN_ACTIVITY_START_LOG.equals(getIntent().getAction())){
-            startLogFragment();
-            navigationView.setCheckedItem(R.id.nav_logs);
-        }
     }
 
     @Override
@@ -263,10 +301,12 @@ public class MainActivity extends AppCompatActivity
             Uri uri;
             if (data != null) {
                 uri = data.getData();
-                new CopyConfigFile().execute(uri);
+                if (uri != null) {
+                    new CopyConfigFile().execute(uri);
+                }
             }
         } else if (requestCode == SETTINGS_CODE && resultCode == RESULT_OK) {
-            boolean themeChanged = data.getBooleanExtra(SettingsActivity.THEME_CHANGED, false);
+            boolean themeChanged = data != null && data.getBooleanExtra(SettingsActivity.THEME_CHANGED, false);
             if (themeChanged) {
                 recreate();
             }
@@ -274,11 +314,13 @@ public class MainActivity extends AppCompatActivity
             Uri uri;
             if (data != null) {
                 uri = data.getData();
-                try {
-                    rclone.exportConfigFile(uri);
-                } catch (IOException e) {
-                    FLog.e(TAG, "Could not export config file to %s", e, uri);
-                    Toasty.error(this, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT, true).show();
+                if (uri != null) {
+                    try {
+                        rclone.exportConfigFile(uri);
+                    } catch (IOException e) {
+                        FLog.e(TAG, "Could not export config file to %s", e, uri);
+                        Toast.makeText(this, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT).show();
+                    }
                 }
             }
         } else if (requestCode == FileExplorerFragment.STREAMING_INTENT_RESULT) {
@@ -305,12 +347,19 @@ public class MainActivity extends AppCompatActivity
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // TODO: document deletion on exit
-        File dir = getExternalCacheDir();
-        if (dir != null && dir.isDirectory()) {
-            String[] children = dir.list();
-            for (String aChildren : children) {
-                new File(dir, aChildren).delete();
+        // Clean external cache and internal preview caches on exit
+        File[] cacheDirs = new File[]{
+                getExternalCacheDir(),
+                new File(getCacheDir(), "preview")
+        };
+        for (File dir : cacheDirs) {
+            if (dir != null && dir.isDirectory()) {
+                String[] children = dir.list();
+                if (children != null) {
+                    for (String aChildren : children) {
+                        new File(dir, aChildren).delete();
+                    }
+                }
             }
         }
     }
@@ -318,67 +367,91 @@ public class MainActivity extends AppCompatActivity
     @Override
     public void onBackPressed() {
         DrawerLayout drawer = findViewById(R.id.drawer_layout);
-        boolean superOnBackPressed = true;
-
-        // Always hide search icon when fragments go back
-        View searchButton = this.findViewById(R.id.searchButton);
-        searchButton.setVisibility(View.INVISIBLE);
 
         if (drawer.isDrawerOpen(GravityCompat.START)) {
             drawer.closeDrawer(GravityCompat.START);
-        } else if (fragment != null) {
-            if(fragment instanceof FileExplorerFragment){
-                if (((FileExplorerFragment) fragment).onBackButtonPressed()) {
-                    return;
-                } else {
-                    fragment = null;
-                }
-            } else if(fragment instanceof TasksFragment){
-                startRemotesFragment();
-                superOnBackPressed=false;
-            } else if(fragment instanceof TriggerFragment){
-                startRemotesFragment();
-                superOnBackPressed=false;
+            return;
+        }
+
+        if (fragment instanceof FileExplorerFragment) {
+            if (((FileExplorerFragment) fragment).onBackButtonPressed()) {
+                return;
             }
+            if (getSupportFragmentManager().popBackStackImmediate()) {
+                restoreVisibleDestination();
+                return;
+            }
+            fragment = null;
+        } else if (fragment instanceof TasksFragment || fragment instanceof TriggerFragment
+                || fragment instanceof ProcessesFragment || fragment instanceof PermissionFragment) {
+            startRemotesFragment();
+            return;
         }
-        if(superOnBackPressed){
-            super.onBackPressed();
+
+        super.onBackPressed();
+    }
+
+    private boolean restoreVisibleDestination() {
+        fragment = getSupportFragmentManager().findFragmentById(R.id.flFragment);
+        int destination;
+        if (fragment instanceof TasksFragment) {
+            destination = R.id.nav_tasks;
+        } else if (fragment instanceof TriggerFragment) {
+            destination = R.id.nav_trigger;
+        } else if (fragment instanceof ProcessesFragment) {
+            destination = R.id.nav_logs;
+        } else if (fragment instanceof PermissionFragment) {
+            destination = R.id.nav_permissions;
+        } else if (fragment instanceof GlobalSearchFragment) {
+            setTitle(R.string.global_search_title);
+            navigationView.setCheckedItem(R.id.nav_remotes);
+            return true;
+        } else if (fragment instanceof RemotesFragment || fragment instanceof FileExplorerFragment) {
+            destination = R.id.nav_remotes;
+        } else {
+            return false;
         }
+
+        navigationView.setCheckedItem(destination);
+        if (!(fragment instanceof FileExplorerFragment)) {
+            setTitle(navigationView.getMenu().findItem(destination).getTitle());
+        }
+        return true;
     }
 
     @Override
     public boolean onNavigationItemSelected(@NonNull MenuItem item) {
-        // Handle navigation view item clicks here.
-
-        // Always hide search icon when fragments go back
-        View searchButton = this.findViewById(R.id.searchButton);
-        searchButton.setVisibility(View.INVISIBLE);
-
         int id = item.getItemId();
-        navigationView.setCheckedItem(id);
-        if (drawerPinnedRemoteIds.containsKey(id)) {
-            startPinnedRemote(drawerPinnedRemoteIds.get(id));
+        drawer.closeDrawer(GravityCompat.START);
+
+        if (id == R.id.drawer_pinned_header) {
+            // Section label only; nothing to navigate to.
+            return true;
+        }
+        if (id == R.id.nav_about) {
+            startActivity(new Intent(this, AboutActivity.class));
+            return true;
+        }
+        if (id == R.id.nav_settings) {
+            tryStartActivityForResult(this, new Intent(this, SettingsActivity.class), SETTINGS_CODE);
             return true;
         }
 
-        // set the last used fragment on each call.
-        switch (id) {
-            case R.id.nav_remotes:
-            case R.id.nav_tasks:
-            case R.id.nav_trigger:
-            case R.id.nav_logs:
-            case R.id.nav_permissions:
-                SharedPreferencesUtil.Companion.setLastOpenFragment(this, id);
-                break;
-            case R.id.nav_import:
-            case R.id.nav_export:
-                SharedPreferencesUtil.Companion.setLastOpenFragment(this, R.id.nav_remotes);
-                break;
+        findViewById(R.id.searchButton).setVisibility(View.GONE);
+        findViewById(R.id.search_bar).setVisibility(View.GONE);
+        View filtersBar = findViewById(R.id.search_filters_bar);
+        if (filtersBar != null) filtersBar.setVisibility(View.GONE);
+        View statusBar = findViewById(R.id.search_status_bar);
+        if (statusBar != null) statusBar.setVisibility(View.GONE);
+        RemoteItem pinnedRemote = drawerPinnedRemoteIds.get(id);
+        if (pinnedRemote != null) {
+            startPinnedRemote(pinnedRemote);
+            return true;
         }
-        startFragmentById(id);
 
-        DrawerLayout drawer = findViewById(R.id.drawer_layout);
-        drawer.closeDrawer(GravityCompat.START);
+        navigationView.setCheckedItem(id);
+        SharedPreferencesUtil.Companion.setLastOpenFragment(this, id);
+        startFragmentById(id);
         return true;
     }
 
@@ -394,7 +467,7 @@ public class MainActivity extends AppCompatActivity
                 startTriggerFragment();
                 break;
             case R.id.nav_logs:
-                startLogFragment();
+                startFragment(new ProcessesFragment());
                 break;
             case R.id.nav_permissions:
                 startPermissionFragment();
@@ -406,7 +479,7 @@ public class MainActivity extends AppCompatActivity
         if (rclone.isConfigFileCreated()) {
             exportConfigFile();
         } else {
-            Toasty.info(this,  getString(R.string.no_config_found), Toast.LENGTH_SHORT, true).show();
+            Toast.makeText(this,  getString(R.string.no_config_found), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -429,11 +502,8 @@ public class MainActivity extends AppCompatActivity
         startFragment(TriggerFragment.newInstance());
     }
 
-    private void startLogFragment() {
-        startFragment(LogFragment.newInstance());
-    }
-
     private void startPermissionFragment() {
+        setTitle(R.string.permissionFragment);
         startFragment(PermissionFragment.Companion.newInstance());
     }
 
@@ -451,13 +521,11 @@ public class MainActivity extends AppCompatActivity
     }
 
     private void pinRemotesToDrawer() {
+        // Pinned entries live in a top-level menu group: NavigationView does not
+        // render submenu children, so they must not be nested under the header item.
         Menu menu = navigationView.getMenu();
-        MenuItem existingMenu = menu.findItem(1);
-        if (existingMenu != null) {
-            return;
-        }
-
-        SubMenu subMenu = menu.addSubMenu(R.id.drawer_pinned_header, 1, Menu.NONE, R.string.nav_drawer_pinned_header);
+        menu.removeGroup(R.id.nav_pinned);
+        drawerPinnedRemoteIds.clear();
 
         List<RemoteItem> remoteItems = rclone.getRemotes();
         Collections.sort(remoteItems);
@@ -470,17 +538,23 @@ public class MainActivity extends AppCompatActivity
                 item.setDisplayName(displayName);
             }
         }
+        int pinnedId = 2;
         for (RemoteItem remoteItem : remoteItems) {
             if (remoteItem.isDrawerPinned()) {
-                MenuItem menuItem = subMenu.add(R.id.nav_pinned, availableDrawerPinnedRemoteId, Menu.NONE, remoteItem.getDisplayName());
-                drawerPinnedRemoteIds.put(availableDrawerPinnedRemoteId, remoteItem);
-                availableDrawerPinnedRemoteId++;
-                menuItem.setIcon(remoteItem.getRemoteIcon());
+                menu.add(R.id.nav_pinned, pinnedId, 1, remoteItem.getDisplayName())
+                        .setIcon(remoteItem.getRemoteIcon());
+                drawerPinnedRemoteIds.put(pinnedId, remoteItem);
+                pinnedId++;
             }
         }
+        MenuItem pinnedHeader = menu.findItem(R.id.drawer_pinned_header);
+        boolean hasPinned = pinnedId > 2;
+        pinnedHeader.setVisible(hasPinned);
+        menu.setGroupVisible(R.id.nav_pinned, hasPinned);
     }
 
     public void startRemotesFragment() {
+        setTitle(R.string.remotes);
         fragment = RemotesFragment.newInstance();
         FragmentManager fragmentManager = getSupportFragmentManager();
 
@@ -588,11 +662,19 @@ public class MainActivity extends AppCompatActivity
 
     @Override
     public void onRemoteClick(RemoteItem remote) {
-        startRemote(remote, true);
+        startRemote(remote, null, true);
+    }
+
+    public void openRemoteAtPath(RemoteItem remote, @Nullable String initialPath) {
+        startRemote(remote, initialPath, true);
     }
 
     private void startRemote(RemoteItem remote, boolean addToBackStack) {
-        fragment = FileExplorerFragment.newInstance(remote);
+        startRemote(remote, null, addToBackStack);
+    }
+
+    private void startRemote(RemoteItem remote, @Nullable String initialPath, boolean addToBackStack) {
+        fragment = FileExplorerFragment.newInstance(remote, initialPath);
         FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
         transaction.replace(R.id.flFragment, fragment, FILE_EXPLORER_FRAGMENT_TAG);
         if (addToBackStack) {
@@ -629,25 +711,11 @@ public class MainActivity extends AppCompatActivity
 
     @Override
     public void addRemoteToNavDrawer() {
-        Menu menu = navigationView.getMenu();
-
-        // remove all items and add them again so that it's in alpha order
-        menu.removeItem(1);
-        drawerPinnedRemoteIds.clear();
-        availableDrawerPinnedRemoteId = 1;
-
         pinRemotesToDrawer();
     }
 
     @Override
     public void removeRemoteFromNavDrawer() {
-        Menu menu = navigationView.getMenu();
-
-        // remove all items and add them again so that it's in alpha order
-        menu.removeItem(1);
-        drawerPinnedRemoteIds.clear();
-        availableDrawerPinnedRemoteId = 1;
-
         pinRemotesToDrawer();
     }
 
@@ -677,8 +745,6 @@ public class MainActivity extends AppCompatActivity
         }
 
         //todo: Check shared preferences if they will be overridden by the onPostExecute
-        //todo: This assumes that zip-files are uncorrupted. That means that if the rclone.conf is valid,
-        //todo: but the jsons are not, we import half a configuration package.
 
         @Override
         protected Boolean doInBackground(Uri... uris) {
@@ -686,31 +752,65 @@ public class MainActivity extends AppCompatActivity
             ContentResolver resolver = context.getContentResolver();
             String mime = resolver.getType(uris[0]);
 
-            if(mime.equals("application/zip")) {
+            if("application/zip".equals(mime)) {
+                final String databaseJson;
+                final String preferencesJson;
+                try {
+                    databaseJson = rclone.readDatabaseJson(uris[0]);
+                    preferencesJson = rclone.readSharedPrefs(uris[0]);
+                    Importer.validateJson(databaseJson);
+                    SharedPreferencesBackup.validateJson(preferencesJson);
+                } catch (Exception e) {
+                    statusCode = FAILURE_ZIP_INVALID_JSON;
+                    return false;
+                }
+                File config = new File(context.getFilesDir(), "rclone.conf");
+                File previousConfig = null;
+                boolean hadConfig = config.exists();
+                try {
+                    if (hadConfig) {
+                        previousConfig = File.createTempFile("rclone-restore-", ".conf", context.getFilesDir());
+                        try (java.io.InputStream in = new java.io.FileInputStream(config);
+                             java.io.OutputStream out = new java.io.FileOutputStream(previousConfig)) {
+                            byte[] buffer = new byte[8192];
+                            int count;
+                            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                        }
+                    }
+                } catch (IOException e) {
+                    if (previousConfig != null) previousConfig.delete();
+                    statusCode = FAILURE_ZIP_MISSING_CONF;
+                    return false;
+                }
                 try {
                     boolean validRclone = rclone.copyConfigFileFromZip(uris[0]);
                     if(!validRclone) {
+                        if (previousConfig != null) previousConfig.delete();
                         statusCode = FAILURE_ZIP_INVALID_CONF;
                         return false;
                     }
                     statusCode = SUCCESS_IMPORT;
                 } catch (Exception e) {
+                    if (previousConfig != null) previousConfig.delete();
                     statusCode = FAILURE_ZIP_MISSING_CONF;
                     return false;
                 }
 
                 try {
-                    String json = rclone.readDatabaseJson(uris[0]);
-                    Importer.importJson(json, context);
-                    json = rclone.readSharedPrefs(uris[0]);
-                    SharedPreferencesBackup.importJson(json, context);
-                } catch (JSONException e) {
+                    Importer.importJson(databaseJson, context);
+                    SharedPreferencesBackup.importJson(preferencesJson, context);
+                } catch (Exception e) {
+                    if (hadConfig) {
+                        if (!previousConfig.renameTo(config)) {
+                            android.util.Log.e("MainActivity", "Failed to restore rclone config after import failure");
+                        }
+                    } else if (!config.delete()) {
+                        android.util.Log.e("MainActivity", "Failed to remove rclone config after import failure");
+                    }
                     statusCode = FAILURE_ZIP_INVALID_JSON;
                     return false;
-                } catch (Exception e) {
-                    statusCode = FAILURE_ZIP_NO_JSON;
-                    return false;
                 }
+                if (previousConfig != null) previousConfig.delete();
                 return true;
             }
 
@@ -748,7 +848,7 @@ public class MainActivity extends AppCompatActivity
                         errorMessage = getString(R.string.import_configuration_fail_zip_json_missing);
                         break;
                 }
-                Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true).show();
+                Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show();
                 return;
             }
 
@@ -990,7 +1090,7 @@ public class MainActivity extends AppCompatActivity
             super.onPostExecute(success);
             Dialogs.dismissSilently(loadingDialog);
             if (!success) {
-                Toasty.error(context, getString(R.string.error_unlocking_config), Toast.LENGTH_LONG, true).show();
+                Toast.makeText(context, getString(R.string.error_unlocking_config), Toast.LENGTH_LONG).show();
                 askForConfigPassword();
             } else {
                 findViewById(R.id.locked_config).setVisibility(View.GONE);

@@ -1,0 +1,4 @@
+• Refreshed Material 3 interface with light, dark and AMOLED themes.
+• Search in folders, subfolders or across indexed drives. Filter by type and size.
+• See transfer progress and estimated time remaining in Current Processes.
+• Improved caching and reliability when browsing or transferring files.

@@ -3,8 +3,11 @@ package ca.pkay.rcloneexplorer.RemoteConfig;
 import android.content.Context;
 import android.net.Uri;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.browser.customtabs.CustomTabsIntent;
 import ca.pkay.rcloneexplorer.InteractiveRunner;
+import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.util.FLog;
 
@@ -12,7 +15,10 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.ref.WeakReference;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -93,13 +99,15 @@ public class OauthHelper {
         UrlAuthThread currentAuth = new OauthHelper.UrlAuthThread(process, context);
         oauthProcessToken.acquire(currentAuth);
         currentAuth.start();
+        boolean exitedNormally = false;
         try {
             process.waitFor();
+            exitedNormally = true;
         } catch (InterruptedException e) {
             FLog.d(TAG, "Auth stopped by process interrupt");
             currentAuth.forceStop();
         }
-        return 0 == process.exitValue();
+        return exitedNormally && 0 == process.exitValue();
     }
 
     /**
@@ -157,7 +165,52 @@ public class OauthHelper {
         }
     }
 
+    @VisibleForTesting
+    public static boolean isAllowedOauthUrl(@Nullable String url) {
+        if (url == null || url.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7F) {
+                return false;
+            }
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.isOpaque()) {
+                return false;
+            }
+            String scheme = uri.getScheme();
+            if (scheme == null) {
+                return false;
+            }
+            scheme = scheme.toLowerCase(Locale.ROOT);
+            if (uri.getRawUserInfo() != null || uri.getUserInfo() != null) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                return false;
+            }
+            if ("https".equals(scheme)) {
+                return true;
+            }
+            if ("http".equals(scheme)) {
+                return ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host))
+                        && uri.getPort() == 53682;
+            }
+            return false;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
     static void launchBrowser(@NonNull Context context, @NonNull String url) {
+        if (!isAllowedOauthUrl(url)) {
+            FLog.w(TAG, "launchBrowser: refused disallowed OAuth URL");
+            return;
+        }
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
         CustomTabsIntent customTabsIntent = builder.build();
         try {
@@ -188,7 +241,7 @@ public class OauthHelper {
                     launchBrowser(context, url);
                 }
             } else {
-                FLog.w(TAG, "onTrigger: could not extract auth URL from buffer: %s", cliBuffer);
+                FLog.w(TAG, "onTrigger: could not extract auth URL from buffer");
             }
         }
 
@@ -223,6 +276,109 @@ public class OauthHelper {
         @Override
         public long getTimeout() {
             return 5 * 60 * 1000L;
+        }
+    }
+
+    /**
+     * An action that shows a dialog promp for Internxt 2FA code.
+     * Uses a CountDownLatch to block until user enters the code.
+     */
+    public static class InternxtTwoFactorAction implements InteractiveRunner.Action {
+        private final Context context;
+        private String twoFactorCode = "";
+        private final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+
+        public InternxtTwoFactorAction(Context context) {
+            this.context = context;
+        }
+
+        @Override
+        public void onTrigger(String cliBuffer) {
+            // Show dialog on UI thread and wait for input
+            android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+            mainHandler.post(() -> showTwoFactorDialog());
+
+            // Wait for user to enter the code (timeout after 5 minutes)
+            try {
+                latch.await(5, java.util.concurrent.TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                FLog.e(TAG, "2FA wait interrupted", e);
+            }
+        }
+
+        private void showTwoFactorDialog() {
+            androidx.appcompat.app.AlertDialog.Builder builder = 
+                new androidx.appcompat.app.AlertDialog.Builder(context);
+            builder.setTitle(context.getString(R.string.internxt_2fa_title));
+            builder.setMessage(context.getString(R.string.internxt_2fa_message));
+
+            final android.widget.EditText input = new android.widget.EditText(context);
+            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            input.setHint("6-digit code");
+            
+            android.widget.LinearLayout layout = new android.widget.LinearLayout(context);
+            layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+            int padding = (int) (16 * context.getResources().getDisplayMetrics().density);
+            layout.setPadding(padding, padding, padding, 0);
+            layout.addView(input);
+            builder.setView(layout);
+
+            builder.setPositiveButton("Submit", (dialog, which) -> {
+                twoFactorCode = input.getText().toString().trim();
+                latch.countDown();
+            });
+            
+            builder.setNegativeButton("Cancel", (dialog, which) -> {
+                twoFactorCode = "";
+                latch.countDown();
+            });
+            
+            builder.setCancelable(false);
+            builder.show();
+        }
+
+        @Override
+        public String getInput() {
+            return twoFactorCode;
+        }
+    }
+
+    /**
+     * A step that triggers on Internxt 2FA prompt and shows a dialog for code input.
+     * Trigger pattern matches exact text from rclone internxt.go source.
+     */
+    public static class InternxtTwoFactorStep extends InteractiveRunner.Step {
+        // Exact prompt from rclone internxt.go: fs.ConfigInput("2fa", "config_2fa", "Two-factor authentication code")
+        private static final String TRIGGER = "Two-factor authentication code";
+
+        public InternxtTwoFactorStep(Context context) {
+            super(TRIGGER, InteractiveRunner.Step.CONTAINS, InteractiveRunner.Step.INTERLEAVED,
+                    new InternxtTwoFactorAction(context));
+        }
+
+        @Override
+        public long getTimeout() {
+            // Wait up to 2 minutes for the 2FA prompt to appear
+            return 2 * 60 * 1000L;
+        }
+    }
+
+    /**
+     * A step for Internxt that just waits for the config to complete.
+     * Triggers when we see successful completion indicators.
+     */
+    public static class InternxtFinishStep extends InteractiveRunner.Step {
+        private static final String TRIGGER = "Keep this";
+
+        public InternxtFinishStep() {
+            super(TRIGGER, InteractiveRunner.Step.CONTAINS, InteractiveRunner.Step.INTERLEAVED,
+                    new InteractiveRunner.StringAction("y"));
+        }
+
+        @Override
+        public long getTimeout() {
+            // Wait up to 2 minutes for login to complete
+            return 2 * 60 * 1000L;
         }
     }
 }

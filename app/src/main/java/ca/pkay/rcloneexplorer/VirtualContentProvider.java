@@ -30,6 +30,7 @@ import android.provider.DocumentsContract.Root;
 import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.util.LruCache;
+import android.webkit.MimeTypeMap;
 
 import androidx.annotation.IntDef;
 import androidx.annotation.NonNull;
@@ -44,12 +45,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -174,7 +178,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     private void awaitRcdService() {
         long waitTime = 500;
-        while (waitTime > 0 && null != rcdService) {
+        while (waitTime > 0 && null == rcdService) {
             FLog.d(TAG, "acquireRcd: waiting for service");
             long waitStart = System.nanoTime();
             try {
@@ -219,10 +223,49 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     }
 
+    @VisibleForTesting
+    static boolean isSafeDisplayName(@Nullable String displayName) {
+        if (displayName == null || displayName.isEmpty()
+                || ".".equals(displayName) || "..".equals(displayName)) {
+            return false;
+        }
+        for (int i = 0; i < displayName.length(); i++) {
+            char c = displayName.charAt(i);
+            if (c == '/' || c == '\\' || c == ':' || c == '\0' || c < 0x20 || c == 0x7F) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static boolean isSafeDocumentPath(@Nullable String docId) {
+        if (docId == null || docId.isEmpty() || docId.indexOf('\\') >= 0 || docId.indexOf('\0') >= 0) {
+            return false;
+        }
+        for (String segment : docId.split("[:/]")) {
+            if (".".equals(segment) || "..".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Required for OPEN_DOCUMENT_TREE
     @Override
     public boolean isChildDocument(String parentDocumentId, @NonNull String documentId) {
-        return documentId.startsWith(parentDocumentId);
+        if (!isSafeDocumentPath(parentDocumentId) || !isSafeDocumentPath(documentId)) {
+            return false;
+        }
+        String normParent = parentDocumentId.endsWith("/")
+                ? parentDocumentId.substring(0, parentDocumentId.length() - 1)
+                : parentDocumentId;
+        if (documentId.equals(normParent) || documentId.startsWith(normParent + "/")) {
+            return true;
+        }
+        if (normParent.endsWith(":") && documentId.startsWith(normParent)) {
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -320,20 +363,21 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public Cursor queryDocument(@NonNull String documentId, String[] projection) throws FileNotFoundException {
+        if (!isSafeDocumentPath(documentId)) {
+            throw new FileNotFoundException();
+        }
         if (rcdAvailable && rcdService != null) {
             rcdService.onNotifyUse();
         }
-        grantPermission(documentId);
         FLog.v(TAG, "queryDocument(): %s", documentId);
         if (null == projection) {
             projection = DEFAULT_DOCUMENT_PROJECTION;
         }
         // Return the current topmost level, e.g. rclone/remotes
         if (ROOT_DOC_ID.equals(documentId)) {
-            try (MatrixCursor result = new MatrixCursor(projection)) {
-                addRootDocProjectedRow(result);
-                return result;
-            }
+            MatrixCursor result = new MatrixCursor(projection);
+            addRootDocProjectedRow(result);
+            return result;
         // Return the level below, e.g. rclone/remotes/gdrive:
         } else if (isRemoteDocument(documentId)) {
             String remoteName = getRemoteName(getShortId(documentId));
@@ -405,6 +449,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
+        if (!isSafeDocumentPath(parentDocumentId)) {
+            throw new FileNotFoundException();
+        }
         FLog.v(TAG, "queryChildDocuments(): parent=%s", parentDocumentId);
         if (null != sortOrder && !sortOrder.equals("_display_name ASC")) {
             FLog.w(TAG, "Specified sort order not supported, using default");
@@ -415,14 +462,19 @@ public class VirtualContentProvider extends SingleRootProvider {
             }
             return getRemotesAsCursor(projection, null);
         } else {
+            if (!parentDocumentId.startsWith(ROOT_DOC_PREFIX)) {
+                throw new FileNotFoundException();
+            }
             if (null == projection) {
                 projection = DEFAULT_DOCUMENT_PROJECTION;
             }
             String originalParentDocId = parentDocumentId;
             parentDocumentId = parentDocumentId.substring(ROOT_DOC_ID.length() + 1);
             String remoteName = getRemoteName(getShortId(originalParentDocId));
-            // TODO: missing guard if remote name is garbage => IllegalArgumentException
             RemoteItem remoteItem = getRemoteItem(remoteName);
+            if (remoteItem == null) {
+                throw new FileNotFoundException("Remote not found: " + remoteName);
+            }
             int idx = parentDocumentId.indexOf("/");
             String dirPath = -1 != idx ? parentDocumentId.substring(idx + 1) : "";
 
@@ -431,49 +483,54 @@ public class VirtualContentProvider extends SingleRootProvider {
             if (RemoteItem.LOCAL == remoteItem.getType() && "".equals(dirPath)) {
                 dirPath = Rclone.getLocalRemotePathPrefix(remoteItem, getContext());
             }
-            try (MatrixCursor result = new MatrixCursor(projection)) {
-                ListItem[] directFiles = null;
-                String extraInfo = "unknown error";
-                Bundle bundle = new Bundle();
-                try {
-                    if (acquireRcd()) {
-                        directFiles = rcd.list(remoteItem.getName(), dirPath);
-                    } else {
-                        ContentResolver contentResolver = getContext().getContentResolver();
-                        Uri targetUri = buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)));
-                        result.setNotificationUri(contentResolver, targetUri);
-                        bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true);
-                        CompletableFuture.runAsync(() -> {
-                            FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri);
-                            contentResolver.notifyChange(targetUri, null);
-                        }, asyncExc);
-                    }
+            MatrixCursor result = new MatrixCursor(projection);
+            ListItem[] directFiles = null;
+            String extraInfo = "unknown error";
+            Bundle bundle = new Bundle();
+            try {
+                if (acquireRcd()) {
+                    directFiles = rcd.list(remoteItem.getName(), dirPath);
+                } else {
+                    ContentResolver contentResolver = getContext().getContentResolver();
+                    Uri targetUri = buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)));
+                    result.setNotificationUri(contentResolver, targetUri);
+                    bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true);
+                    CompletableFuture.runAsync(() -> {
+                        FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri);
+                        contentResolver.notifyChange(targetUri, null);
+                    }, asyncExc);
+                }
 
-                } catch (RcloneRcd.RcdOpException e) {
-                    extraInfo = e.getError();
-                }
-                if (null == directFiles) {
-                    Context context = Objects.requireNonNull(getContext());
-                    if (null == extraInfo) {
-                        extraInfo = context.getString(R.string.virtual_content_provider_null_content);
-                    } else {
-                        extraInfo = context.getString(R.string.virtual_content_provider_exception_error, extraInfo);
-                    }
-                    bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo);
-                    bundle.putString(DocumentsContract.EXTRA_INFO, context.getString(R.string.virtual_content_provider_exception_advice));
-                    return new ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle);
-                }
-                Arrays.sort(directFiles, decodeSorting(sortOrder));
-                int flags = getFlags(remoteItem);
-                for (ListItem item : directFiles) {
-                    String shortId = remoteName + ":" + getRelativeItemPath(item.path);
-                    fsCache.put(shortId, item);
-                    remoteState.put(shortId, item, FsStateNode.CACHED);
-                    Object[] resultValues = getForProjection(item, getRootedDocumentId(shortId), projection);
-                    result.addRow(resultValues);
-                }
-                return result;
+            } catch (RcloneRcd.RcdOpException e) {
+                extraInfo = e.getError();
             }
+            if (null == directFiles) {
+                result.close();
+                Context context = Objects.requireNonNull(getContext());
+                if (null == extraInfo) {
+                    extraInfo = context.getString(R.string.virtual_content_provider_null_content);
+                } else {
+                    extraInfo = context.getString(R.string.virtual_content_provider_exception_error, extraInfo);
+                }
+                bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo);
+                bundle.putString(DocumentsContract.EXTRA_INFO, context.getString(R.string.virtual_content_provider_exception_advice));
+                ExtrasMatrixCursor errorCursor = new ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle);
+                if (bundle.getBoolean(DocumentsContract.EXTRA_LOADING, false)) {
+                    Uri targetUri = buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)));
+                    errorCursor.setNotificationUri(context.getContentResolver(), targetUri);
+                }
+                return errorCursor;
+            }
+            Arrays.sort(directFiles, decodeSorting(sortOrder));
+            int flags = getFlags(remoteItem);
+            for (ListItem item : directFiles) {
+                String shortId = remoteName + ":" + getRelativeItemPath(item.path);
+                fsCache.put(shortId, item);
+                remoteState.put(shortId, item, FsStateNode.CACHED);
+                Object[] resultValues = getForProjection(item, getRootedDocumentId(shortId), projection);
+                result.addRow(resultValues);
+            }
+            return result;
         }
     }
 
@@ -606,21 +663,18 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String createDocument(String parentDocumentId, String mimeType, String displayName) throws FileNotFoundException {
-        if (displayName.contains("/")) {
-            char[] normalized = displayName.toCharArray();
-            for (int i = 0, charArrayLength = normalized.length; i < charArrayLength; i++) {
-                if (normalized[i] == '/') {
-                    normalized[i] = '_';
-                }
-            }
-            displayName = new String(normalized);
+        if (!isSafeDocumentPath(parentDocumentId) || !isSafeDisplayName(displayName)) {
+            throw new FileNotFoundException();
         }
 
-        String documentId = parentDocumentId + "/" + displayName;
+        String documentId = getTargetByChild(parentDocumentId, displayName);
+        if (!isSafeDocumentPath(documentId)) {
+            throw new FileNotFoundException();
+        }
         ListItem existingItem = getFileItem(getNoRootId(documentId));
         int noConflictId = 2;
         while (existingItem != null) {
-            documentId = parentDocumentId + "/" + displayName + " (" + noConflictId++ + ")";
+            documentId = getTargetByChild(parentDocumentId, displayName + " (" + noConflictId++ + ")");
             existingItem = getFileItem(getNoRootId(documentId));
         }
 
@@ -668,25 +722,33 @@ public class VirtualContentProvider extends SingleRootProvider {
     @Override
     public String renameDocument(final String documentId, final String displayName) throws FileNotFoundException {
         FLog.v(TAG, "renameDocument: %s -> %s", documentId, displayName);
-        if (isRemoteDocument(documentId)) {
+        if (!isSafeDocumentPath(documentId) || !isSafeDisplayName(displayName)) {
+            throw new FileNotFoundException();
+        }
+        if (ROOT_DOC_ID.equals(documentId) || isRemoteDocument(documentId)) {
             // todo: evaluate if this should be supported from the DocumentsProvider
             FLog.e(TAG, "renameDocument: renaming remotes not (yet) supported");
             throw new FileNotFoundException();
         }
+        final String parentId = getParent(documentId);
+        if (parentId == null || !isSafeDocumentPath(parentId)) {
+            throw new FileNotFoundException();
+        }
         final String remoteName = getRemoteName(getNoRootId(documentId));
         final String srcPath = getRclonePath(documentId);
-        final String targetDocId = getTargetByChild(getParent(documentId), displayName);
+        final String targetDocId = getTargetByChild(parentId, displayName);
+        if (!isSafeDocumentPath(targetDocId) || !parentId.equals(getParent(targetDocId))) {
+            throw new FileNotFoundException();
+        }
         final String dstPath = getRclonePath(targetDocId);
         FLog.v(TAG, "remoteName: %s, srcPath: %s, targetDocId: %s, dstPath: %s", remoteName, srcPath, targetDocId, dstPath);
         if (!acquireRcd()) {
             throw new FileNotFoundException();
         }
-        MaxWait lock = new MaxWait(5000);
-        OnJobFinishListener listener = new OnJobFinishListener(lock) {
+        OnJobFinishListener listener = new OnJobFinishListener() {
             @Override
             void onFinish(RcloneRcd.JobStatusResponse status) {
                 FLog.v(TAG, "rename finished with: %s at %d", status.success, status.endTime);
-                lock.release();
                 if (!status.success) {
                     FLog.w(TAG, "renameDocument: failed to rename %s to %s", srcPath, dstPath);
                 } else {
@@ -700,7 +762,7 @@ public class VirtualContentProvider extends SingleRootProvider {
         };
         try {
             rcd.moveFile(remoteName, srcPath, remoteName, dstPath, listener);
-            lock.await();
+            listener.awaitSuccess(5000);
             return targetDocId;
         } catch (RcloneRcd.RcdOpException e) {
             FLog.e(TAG, "RCD move failure", e);
@@ -708,77 +770,50 @@ public class VirtualContentProvider extends SingleRootProvider {
         }
     }
 
-    /**
-     * Finish listener that will notify() on the lock object on completion
-     */
-    private static class OnJobFinishListener implements RcloneRcd.JobStatusHandler {
-
-        private final Object lock;
-
-        public OnJobFinishListener(Object lock) {
-            this.lock = lock;
-        }
+    static class OnJobFinishListener implements RcloneRcd.JobStatusHandler {
+        private final CountDownLatch completed = new CountDownLatch(1);
+        private boolean success;
 
         @Override
         public final void handleJobStatus(RcloneRcd.JobStatusResponse jobStatusResponse) {
-            if (null != lock) {
-                synchronized (lock) {
-                    lock.notify();
-                }
+            success = jobStatusResponse.success;
+            try {
+                onFinish(jobStatusResponse);
+            } finally {
+                completed.countDown();
             }
-            onFinish(jobStatusResponse);
+        }
+
+        void awaitSuccess(long timeoutMs) throws FileNotFoundException {
+            try {
+                if (!completed.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                    throw new FileNotFoundException("Timed out waiting for rclone; the operation may still be running");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new FileNotFoundException("Interrupted while waiting for rclone");
+            }
+            if (!success) {
+                throw new FileNotFoundException("The rclone operation failed");
+            }
         }
 
         void onFinish(RcloneRcd.JobStatusResponse jobStatusResponse) {
         }
     }
 
-    /**
-     * An inefficient but simple lock to increase compatibility with clients
-     * that don't understand change notifications.
-     */
-    private static class MaxWait {
-
-        private final long timeout;
-        private final Object lock;
-
-        MaxWait(long timeout) {
-            this.timeout = timeout;
-            this.lock = new Object();
-        }
-
-        /**
-         * Await release of
-         */
-        public void await() {
-            synchronized (lock) {
-                try {
-                    lock.wait(timeout);
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
-            }
-        }
-
-        public void release() {
-            if(Thread.holdsLock(lock)) {
-                lock.notify();
-            }
-        }
-    }
-
     @Override
     public void deleteDocument(String rawDocumentId) throws FileNotFoundException {
         FLog.v(TAG, "deleteDocument: %s", rawDocumentId);
-
-        // TODO: bug: remotes/remotes/... instead of remotes/...
-        final String rootedDocumentId;
-        if (getNoRootId(rawDocumentId).startsWith(ROOT_DOC_PREFIX)) {
-            rootedDocumentId = getNoRootId(rawDocumentId);
-        } else {
-            rootedDocumentId = rawDocumentId;
+        if (!isSafeDocumentPath(rawDocumentId) || ROOT_DOC_ID.equals(rawDocumentId)) {
+            throw new FileNotFoundException();
         }
 
+        final String rootedDocumentId = getRootedDocumentId(getShortId(rawDocumentId));
+
+        if (!isSafeDocumentPath(rootedDocumentId)) {
+            throw new FileNotFoundException();
+        }
         if (isRemoteDocument(rootedDocumentId)) {
             FLog.e(TAG, "deleteDocument: deleting remotes not supported");
             throw new UnsupportedOperationException();
@@ -790,15 +825,15 @@ public class VirtualContentProvider extends SingleRootProvider {
             throw new FileNotFoundException();
         }
 
-        MaxWait lock = new MaxWait(5000);
-        OnJobFinishListener listener = new OnJobFinishListener(lock) {
+        OnJobFinishListener listener = new OnJobFinishListener() {
             @Override
             void onFinish(RcloneRcd.JobStatusResponse jobStatusResponse) {
                 FLog.v(TAG, "deleteDocument/onFinish(): success=%s", jobStatusResponse.success);
-                fsCache.remove(documentId);
-                remoteState.remove(documentId);
-                revokeDocumentPermission(rootedDocumentId);
-                lock.release();
+                if (jobStatusResponse.success) {
+                    fsCache.remove(documentId);
+                    remoteState.remove(documentId);
+                    revokeDocumentPermission(rootedDocumentId);
+                }
                 notifyChange(rootedDocumentId);
             }
         };
@@ -814,15 +849,20 @@ public class VirtualContentProvider extends SingleRootProvider {
             } else {
                 rcd.deleteFile(remoteName, document.path, listener);
             }
-            lock.await();
+            listener.awaitSuccess(10000);
         } catch (RcloneRcd.RcdOpException e) {
             FLog.e(TAG, "deleteDocument() failed", e);
+            throw new FileNotFoundException();
         }
     }
 
     @Override
     public String copyDocument(final String rootedSrcDocId, String rootedTargetParentDocId) throws FileNotFoundException {
         FLog.v(TAG, "copyDocument: %s -> %s", rootedSrcDocId, rootedTargetParentDocId);
+        if (!isSafeDocumentPath(rootedSrcDocId) || !isSafeDocumentPath(rootedTargetParentDocId)
+                || ROOT_DOC_ID.equals(rootedSrcDocId) || ROOT_DOC_ID.equals(rootedTargetParentDocId)) {
+            throw new FileNotFoundException();
+        }
         if (isRemoteDocument(rootedSrcDocId)) {
             FLog.e(TAG, "copyDocument: copying remotes not supported");
             throw new FileNotFoundException();
@@ -836,16 +876,17 @@ public class VirtualContentProvider extends SingleRootProvider {
         final String srcPath = getRcloneFullPath(sourceDocumentId);
         final String srcRemoteName = getRemoteName(sourceDocumentId);
         final String targetDocumentId = getTargetDocumentId(sourceDocumentId, targetParentDocumentId);
+        if (!isSafeDocumentPath(getRootedDocumentId(targetDocumentId))) {
+            throw new FileNotFoundException();
+        }
         final String dstFullPath = getRcloneFullPath(targetDocumentId);
         final String dstPath = getRclonePath(targetDocumentId);
         final String dstRemoteName = getRemoteName(targetDocumentId);
 
-        final MaxWait lock = new MaxWait(5000);
-        OnJobFinishListener listener = new OnJobFinishListener(lock) {
+        OnJobFinishListener listener = new OnJobFinishListener() {
             @Override
             void onFinish(RcloneRcd.JobStatusResponse jobStatusResponse) {
                 FLog.v(TAG, "copyDocument/onFinish(): success=%s", jobStatusResponse.success);
-                lock.release();
                 notifyChange(targetDocumentId);
             }
         };
@@ -861,7 +902,7 @@ public class VirtualContentProvider extends SingleRootProvider {
             } else {
                 rcd.copyFile(srcRemoteName, document.path, dstRemoteName, dstPath, listener);
             }
-            lock.await();
+            listener.awaitSuccess(30000);
             return getRootedDocumentId(targetDocumentId);
         } catch (RcloneRcd.RcdOpException e) {
             FLog.e(TAG, "copyDocument() failed", e);
@@ -872,6 +913,11 @@ public class VirtualContentProvider extends SingleRootProvider {
     @Override
     public String moveDocument(final String rootedSrcDocId, String sourceParentDocumentId, final String rootedTargetDocParentId) throws FileNotFoundException {
         FLog.d(TAG, "moveDocument: %s -> %s", rootedSrcDocId, rootedTargetDocParentId);
+        if (!isSafeDocumentPath(rootedSrcDocId) || !isSafeDocumentPath(rootedTargetDocParentId)
+                || (sourceParentDocumentId != null && !isSafeDocumentPath(sourceParentDocumentId))
+                || ROOT_DOC_ID.equals(rootedSrcDocId) || ROOT_DOC_ID.equals(rootedTargetDocParentId)) {
+            throw new FileNotFoundException();
+        }
         if (isRemoteDocument(rootedSrcDocId)) {
             FLog.e(TAG, "moveDocument: moving remotes not supported");
             throw new FileNotFoundException();
@@ -885,15 +931,18 @@ public class VirtualContentProvider extends SingleRootProvider {
         }
 
         final String targetDocumentId = getTargetDocumentId(sourceDocumentId, targetParentDocumentId);
-        MaxWait lock = new MaxWait(5000);
-        OnJobFinishListener listener = new OnJobFinishListener(lock) {
+        if (!isSafeDocumentPath(getRootedDocumentId(targetDocumentId))) {
+            throw new FileNotFoundException();
+        }
+        OnJobFinishListener listener = new OnJobFinishListener() {
             @Override
             void onFinish(RcloneRcd.JobStatusResponse status) {
                 FLog.v(TAG, "move finished with: %s at %d", status.success, status.endTime);
-                fsCache.remove(getNoRootId(sourceDocumentId));
-                remoteState.remove(getNoRootId(sourceDocumentId));
-                revokeDocumentPermission(rootedSrcDocId);
-                lock.release();
+                if (status.success) {
+                    fsCache.remove(getNoRootId(sourceDocumentId));
+                    remoteState.remove(getNoRootId(sourceDocumentId));
+                    revokeDocumentPermission(rootedSrcDocId);
+                }
                 notifyChange(rootedSrcDocId);
                 notifyChange(targetDocumentId);
             }
@@ -917,7 +966,7 @@ public class VirtualContentProvider extends SingleRootProvider {
                 rcd.moveFile(srcRemote, srcPath, dstRemote, dstPath, listener);
             }
 
-            lock.await();
+            listener.awaitSuccess(30000);
             return getRootedDocumentId(targetDocumentId);
         } catch (RcloneRcd.RcdOpException e) {
             FLog.e(TAG, "moveDocument() failed", e);
@@ -932,11 +981,24 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String getDocumentType(String documentId) throws FileNotFoundException {
-        // TODO: NetworkOnMainThreadException in case of cache miss, e.g. when the directory
-        //          not browsed previously
-        ListItem item = getFileItem(getNoRootId(documentId));
-        if (null == item) {
+        if (!isSafeDocumentPath(documentId)) {
             throw new FileNotFoundException();
+        }
+        if (ROOT_DOC_ID.equals(documentId) || isRemoteDocument(documentId)) {
+            return MIME_TYPE_DIR;
+        }
+        FsStateNode stateNode = remoteState.get(getNoRootId(documentId));
+        ListItem item = stateNode != null ? stateNode.item : null;
+        if (null == item) {
+            int lastSlash = documentId.lastIndexOf('/');
+            String name = lastSlash >= 0 ? documentId.substring(lastSlash + 1) : documentId;
+            int lastDot = name.lastIndexOf('.');
+            if (lastDot < 0 || lastDot == name.length() - 1) {
+                return "application/octet-stream";
+            }
+            String extension = name.substring(lastDot + 1).toLowerCase(Locale.ROOT);
+            String mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+            return mimeType != null ? mimeType : "application/octet-stream";
         }
         return item.mimeType;
     }
@@ -1084,7 +1146,7 @@ public class VirtualContentProvider extends SingleRootProvider {
      */
     @VisibleForTesting()
     static String getNoRootId(String rootedDocumentId) {
-        if (rootedDocumentId.length() < ROOT_DOC_ID.length() + 1) {
+        if (rootedDocumentId == null || rootedDocumentId.length() < ROOT_DOC_ID.length() + 1 || !isSafeDocumentPath(rootedDocumentId)) {
             throw new IllegalArgumentException("Invalid document id");
         }
         return rootedDocumentId.substring(ROOT_DOC_ID.length() + 1);
@@ -1180,8 +1242,9 @@ public class VirtualContentProvider extends SingleRootProvider {
         if (null == cachedItem) {
             FLog.v(TAG, "getFileItem: refresh meta for %s", documentId);
             String[] remote = documentId.split(":");
-            // TODO: missing guard if remote name is garbage => IllegalArgumentException
-            getRemoteItem(remote[0]);
+            if (remote.length == 0 || getRemoteItem(remote[0]) == null) {
+                return null;
+            }
             // retrieve parent dir path or root
             int idx = documentId.indexOf("/");
             int ldx = documentId.lastIndexOf("/");
@@ -1214,45 +1277,53 @@ public class VirtualContentProvider extends SingleRootProvider {
             extras.putString(DocumentsContract.EXTRA_ERROR, context.getString(R.string.virtual_content_provider_service_error));
             return new ExtrasMatrixCursor(projection, extras);
         }
-        try (MatrixCursor cursor = new MatrixCursor(projection)) {
+        MatrixCursor cursor = new MatrixCursor(projection);
+        try {
             final Uri notificationUri;
             if (null != remoteName) {
                 notificationUri = buildUriFromRemote(remoteName);
             } else {
                 notificationUri = buildRemotesUri();
             }
-            cursor.setNotificationUri(getContext().getContentResolver(), notificationUri);
+            cursor.setNotificationUri(context.getContentResolver(), notificationUri);
 
             CompletableFuture.runAsync(this::reloadRemotesIfRequired, asyncExc).thenRun(() -> {
-                getContext().getContentResolver().notifyChange(notificationUri, null);
+                context.getContentResolver().notifyChange(notificationUri, null);
             });
 
             // Todo: don't call this on main thread. Instead, use cached + update strategy.
             //Set<Map.Entry<String, RcloneRcd.ConfigDumpRemote>> entries = rcd.configDump().entrySet();
             if (null == remotes || remotes.isEmpty()) {
+                cursor.close();
                 Bundle extras = new Bundle(1);
                 extras.putString(DocumentsContract.EXTRA_INFO, context.getString(R.string.virtual_content_provider_no_remotes));
                 FLog.d(TAG, "getRemotesAsCursor: No remotes, returning empty cursor");
-                return new ExtrasMatrixCursor(projection, extras);
+                ExtrasMatrixCursor emptyCursor = new ExtrasMatrixCursor(projection, extras);
+                emptyCursor.setNotificationUri(context.getContentResolver(), notificationUri);
+                return emptyCursor;
             }
             for (RemoteItem item : remotes.values()) {
                 // Exclude from results - no need to loop back
-                if (null != remoteName && remoteName.equals(item.getName())) {
+                if (null != remoteName) {
                     if (remoteName.equals(item.getName())) {
                         cursor.addRow(getForProjection(item, projection));
                         break;
                     }
                 } else {
                     cursor.addRow(getForProjection(item, projection));
-                };
+                }
             }
             FLog.d(TAG, "getRemotesAsCursor: Returning cursor with remotes");
             return cursor;
         } catch (RcloneRcd.RcdOpException e) {
+            cursor.close();
             Bundle extras = new Bundle(1);
             extras.putString(DocumentsContract.EXTRA_ERROR,
                     context.getString(R.string.virtual_content_provider_exception_error, e.getError()));
             return new ExtrasMatrixCursor(projection, extras);
+        } catch (RuntimeException e) {
+            cursor.close();
+            throw e;
         }
     }
 
@@ -1260,7 +1331,7 @@ public class VirtualContentProvider extends SingleRootProvider {
     public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal) throws FileNotFoundException {
         FLog.d(TAG, "openDocument: %s, mode=%s, package=%s", documentId, mode, getCallingPackage());
         // Bug in Android File Manager (gitlab.com/axet/android-file-manager)
-        if (ROOT_DOC_ID.equals(documentId)) {
+        if (!isSafeDocumentPath(documentId) || ROOT_DOC_ID.equals(documentId)) {
             throw new FileNotFoundException();
         }
         documentId = getNoRootId(documentId);
@@ -1315,32 +1386,6 @@ public class VirtualContentProvider extends SingleRootProvider {
         throw new UnsupportedOperationException();
     }
 
-    private void grantPermission(String documentId) {
-        Context context = getContext();
-        boolean isEnabled = preferences.getBoolean(context.getString(R.string.pref_key_vcp_grant_all), false);
-        if (!isEnabled) {
-            return;
-        }
-        Uri uri = DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId);
-
-        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-        if (PackageManager.PERMISSION_GRANTED == context.checkCallingUriPermission(uri, flags)) {
-            return;
-        }
-
-        ContentResolver contentResolver = context.getContentResolver();
-        List<UriPermission> permissions = contentResolver.getOutgoingPersistedUriPermissions();
-        for(UriPermission permission : permissions) {
-            if (permission.getUri().equals(uri)) {
-                FLog.v(TAG, "Client already has persisted permission, not granting additional permissions");
-                return;
-            }
-        }
-        String callingPackage = getCallingPackage();
-        FLog.d(TAG, "granting permisssions to client %s", callingPackage);
-        context.grantUriPermission(callingPackage, uri, flags);
-    }
-
     @RequiresApi(api = Build.VERSION_CODES.O)
     private void revokePermission(String documentId) {
         Context context = getContext();
@@ -1367,16 +1412,28 @@ public class VirtualContentProvider extends SingleRootProvider {
         return DocumentsContract.buildRootsUri(BuildConfig.VCP_AUTHORITY);
     }
 
+    @Nullable
     private RemoteItem getRemoteItem(String name) {
+        if (name == null) {
+            return null;
+        }
         RemoteItem item = remotes.get(name);
         if (null == item) {
             reloadRemotesIfRequired();
             item = remotes.get(name);
-            if (null == item) {
-                throw new IllegalArgumentException("Remote " + name + " does not exist");
-            }
         }
         return item;
+    }
+
+    @VisibleForTesting
+    static boolean isVcpAllowedRemote(@Nullable RemoteItem remoteItem, boolean isSafDav) {
+        if (remoteItem == null) {
+            return false;
+        }
+        return RemoteItem.SAFW != remoteItem.getType()
+                && RemoteItem.LOCAL != remoteItem.getType()
+                && !remoteItem.isPathAlias()
+                && !isSafDav;
     }
 
     /**
@@ -1390,7 +1447,7 @@ public class VirtualContentProvider extends SingleRootProvider {
                 FLog.d(TAG, "reloadRemotesIfRequired(): requesting new remote config data");
                 ArrayList<String> newRemotes = new ArrayList<String>();
                 for (RemoteItem remoteItem : rclone.getRemotes()) {
-                    if (RemoteItem.SAFW == remoteItem.getType() || RemoteItem.LOCAL == remoteItem.getType()) {
+                    if (!isVcpAllowedRemote(remoteItem, rclone.isSafDavRemote(remoteItem))) {
                         continue;
                     }
                     remotes.put(remoteItem.getName(), remoteItem);
@@ -1454,7 +1511,7 @@ public class VirtualContentProvider extends SingleRootProvider {
             List<String> documentIds = new ArrayList<>();
             Map<String, ListItem> map = snapshot();
             Set<String> paths = map.keySet();
-            String[] terms = search.toLowerCase().split(" ");
+            String[] terms = search.toLowerCase(Locale.ROOT).split(" ");
             for (String path : paths) {
                 // filter by remote
                 if (!path.startsWith(remote)) {
@@ -1463,7 +1520,7 @@ public class VirtualContentProvider extends SingleRootProvider {
                 // filter by terms
                 for (int i = 0; i < terms.length; i++) {
                     // a path must contain all terms in the path, the order does not matter
-                    if (path.toLowerCase().contains(terms[i])) {
+                    if (path.toLowerCase(Locale.ROOT).contains(terms[i])) {
                         if (terms.length - 1 == i) {
                             results.add(map.get(path));
                             documentIds.add(path);
@@ -1518,7 +1575,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
         public Map<String, FsStateNode> search(String searchTerm) {
             FLog.v(TAG, "searching: %s", searchTerm);
-            String normalizedSearch = searchTerm.toLowerCase().trim();
+            String normalizedSearch = searchTerm.toLowerCase(Locale.ROOT).trim();
             Map<String, FsStateNode> results = new HashMap<>();
             for (Map.Entry<String, FsStateNode> entry : stickyMap.entrySet()) {
                 if (entry.getValue().item.name.contains(normalizedSearch)) {
@@ -1626,7 +1683,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
         @Override
         public void run() {
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[128 * 1024];
             int len;
             long lengthBarrier = this.streamLength;
             try {

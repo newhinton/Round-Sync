@@ -15,9 +15,9 @@ import io.github.x0b.safdav.file.ItemNotFoundException;
 import io.github.x0b.safdav.file.SafException;
 
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.UnsupportedEncodingException;
-import java.net.URLEncoder;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,7 +46,11 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         try {
             Uri fileUri = DocumentsContract.createDocument(context.getContentResolver(), parentUri,
                     mimeType, getDisplayName(uri));
-            sfa.writeFile(fileUri, content, len);
+            if (fileUri == null) {
+                Log.w(TAG, "SAF provider failed to create document: " + uri);
+                throw new FileAccessError();
+            }
+            writeFile(fileUri, content, len);
             //return sfa.readMeta(fileUri);
             return readMeta(uri);
         } catch (FileNotFoundException e) {
@@ -129,15 +133,18 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 DocumentsContract.Document.COLUMN_SIZE
         }, null, null, null)) {
             if (null == cursor) {
-                return results;
+                Log.w(TAG, "SAF provider returned null cursor for " + childDocsUri);
+                throw new FileAccessError();
             }
             while (cursor.moveToNext()) {
                 final String documentId = cursor.getString(0);
                 String mimeType = cursor.getString(2);
                 boolean isDirectory = false;
-                if (mimeType.equals(DocumentsContract.Document.MIME_TYPE_DIR)) {
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
                     mimeType = "inode/directory";
                     isDirectory = true;
+                } else if (mimeType == null) {
+                    mimeType = "application/octet-stream";
                 }
                 SafFastItem item = new SafFastItem(
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
@@ -149,8 +156,11 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 );
                 results.add(item);
             }
+        } catch (SafException e) {
+            throw e;
         } catch (Exception e) {
             Log.w("DocumentsContractAccess", "Failed query: " + e);
+            throw new FileAccessError(e);
         }
         return results;
     }
@@ -225,8 +235,51 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     }
 
     @Override
-    public void writeFile(Uri documentUri, InputStream outputStream, long len) {
-        sfa.writeFile(documentUri, outputStream, len);
+    public void writeFile(Uri documentUri, InputStream stream, long len) {
+        if (len < 0) {
+            throw new IllegalArgumentException("Negative write length");
+        }
+        // Write directly through the ContentResolver with a 64 KB buffer instead of delegating
+        // to SafFileAccess, avoiding an extra indirection and a much smaller copy buffer.
+        // Use "wt" so overwriting an existing file truncates any stale trailing bytes on API 29+,
+        // falling back to "w" for SAF providers that reject truncate mode.
+        try (OutputStream os = openOutputStreamTruncating(documentUri)) {
+            if (os == null) {
+                throw new FileAccessError();
+            }
+            copyBounded(stream, os, len);
+            os.flush();
+        } catch (FileNotFoundException e) {
+            throw new ItemNotFoundException(e);
+        } catch (IOException e) {
+            throw new FileAccessError(e);
+        }
+    }
+
+    private OutputStream openOutputStreamTruncating(Uri documentUri) throws FileNotFoundException {
+        try {
+            return context.getContentResolver().openOutputStream(documentUri, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            return context.getContentResolver().openOutputStream(documentUri, "w");
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    public static long copyBounded(InputStream stream, OutputStream os, long len) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = len;
+        long totalWritten = 0L;
+        while (remaining > 0) {
+            int toRead = (int) Math.min(buffer.length, remaining);
+            int blen = stream.read(buffer, 0, toRead);
+            if (blen == -1) {
+                break;
+            }
+            os.write(buffer, 0, blen);
+            remaining -= blen;
+            totalWritten += blen;
+        }
+        return totalWritten;
     }
 
     private Uri getParent(Uri uri) {
@@ -240,46 +293,35 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     // Note: this is modelled to observed behavior, because the
     // DocumentsContract#fromXXUri APIs don't really work well
     private Uri buildHierarchicalDocumentsUri(Uri uri, boolean buildParent) {
-        if(!ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
+        if (!ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
             if (buildParent) {
-                return DocumentFile.fromTreeUri(context, uri).getParentFile().getUri();
+                DocumentFile doc = DocumentFile.fromTreeUri(context, uri);
+                DocumentFile parent = doc != null ? doc.getParentFile() : null;
+                if (parent == null) {
+                    throw new ItemNotFoundException();
+                }
+                return parent.getUri();
             } else {
                 // This is a thirdparty provider. No assumptions regarding URL
                 // structure are possible. Instead, follow documented semantics.
                 return treeWalkCompat(uri);
             }
         }
-        String path = uri.getPath();
-        int treeIndex = path.indexOf("/tree/");
-        if (0 != treeIndex) {
-            throw new SafException("Unsupported DocumentsProvider: " + uri.toString());
+        List<String> segments = uri.getPathSegments();
+        if (segments.size() < 2 || !"tree".equals(segments.get(0))) {
+            throw new ItemNotFoundException();
         }
-        int sep;
-        if (-1 != (sep = path.indexOf(':', 6)) || -1 != (sep = path.indexOf('/', 6))) {
-            try {
-                String volume = URLEncoder.encode(path.substring(6, sep + 1), "UTF-8");
-                String pathRaw = path.substring(sep + 1);
-                String mediaPath = pathRaw.replaceAll("/", "%2F");
-
-                if (buildParent) {
-                    int parentSep = pathRaw.lastIndexOf('/');
-                    // Check: format assumption - for collections, adjust path
-                    if (parentSep == pathRaw.length() - 1) {
-                        parentSep = pathRaw.lastIndexOf('/', parentSep - 1);
-                    }
-                    // Check: is there at least one subfolder?
-                    if (parentSep != -1) {
-                        mediaPath = pathRaw.substring(0, parentSep).replaceAll("/", "%2F");
-                    } else {
-                        mediaPath = "";
-                    }
-                }
-                return Uri.parse(uri.getScheme() + "://" + uri.getAuthority() + "/tree/" + volume + "/document/" + volume + mediaPath);
-            } catch (UnsupportedEncodingException e) {
-                throw new RuntimeException("UTF-8 not available");
-            }
+        String rootId = segments.get(1);
+        if (buildParent && segments.size() == 2) {
+            throw new ItemNotFoundException();
         }
-        throw new SafException("Unsupported DocumentsProvider: " + uri.toString());
+        int end = segments.size() - (buildParent ? 1 : 0);
+        StringBuilder documentId = new StringBuilder(rootId);
+        for (int i = 2; i < end; i++) {
+            if (i > 2 || !rootId.endsWith(":")) documentId.append('/');
+            documentId.append(segments.get(i));
+        }
+        return DocumentsContract.buildDocumentUriUsingTree(uri, documentId.toString());
     }
 
     // /tree/primary:DCIM
@@ -312,7 +354,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     private String getDisplayNameCompat(Uri uri) {
         String[] projection = new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME};
         try (Cursor cursor = context.getContentResolver().query(uri, projection, null, null, null)) {
-            if (cursor.moveToFirst() && cursor.isNull(0)) {
+            if (cursor.moveToFirst() && !cursor.isNull(0)) {
                 return cursor.getString(0);
             } else {
                 return null;
@@ -322,24 +364,66 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         }
     }
 
-   private  Uri treeWalkCompat(Uri uri) {
+    @androidx.annotation.VisibleForTesting
+    public interface SegmentLookup<T> {
+        List<SafFastItem> listChildren(T folder);
+    }
+
+    private Uri treeWalkCompat(Uri uri) {
         Uri baseUri = DocumentsContract.buildTreeDocumentUri(uri.getAuthority(), DocumentsContract.getTreeDocumentId(uri));
-        Uri subFolder = DocumentFile.fromTreeUri(context, baseUri).getUri();
+        DocumentFile rootDoc = DocumentFile.fromTreeUri(context, baseUri);
+        if (rootDoc == null) {
+            throw new ItemNotFoundException();
+        }
+        Uri subFolder = rootDoc.getUri();
         String path = uri.getPath();
-        String mediaPath = path.substring(baseUri.getPath().length());
-        String[] directories = mediaPath.split("/");
-        for (String directory : directories) {
-            if("".equals(directory)) {
-                continue;
-            }
-            List<SafFastItem> items = list(subFolder);
-            for(SafFastItem item : items) {
-                if (directory.equals(item.getName())) {
-                    subFolder = item.getUri();
-                    continue;
-                }
+        String basePath = baseUri.getPath();
+        if (path == null || basePath == null || path.length() < basePath.length()) {
+            throw new ItemNotFoundException();
+        }
+        String mediaPath = path.substring(basePath.length());
+        return resolveTreeWalkSegments(subFolder, mediaPath, this::list, SafFastItem::getUri);
+    }
+
+    @androidx.annotation.VisibleForTesting
+    public interface NodeMapper<T> {
+        T map(SafFastItem item);
+    }
+
+    @androidx.annotation.VisibleForTesting
+    @androidx.annotation.Nullable
+    public static SafFastItem findDirectChildByName(List<SafFastItem> items, String name) {
+        if (items == null || name == null) {
+            return null;
+        }
+        for (SafFastItem item : items) {
+            if (name.equals(item.getName())) {
+                return item;
             }
         }
-        return subFolder;
+        return null;
+    }
+
+    @androidx.annotation.VisibleForTesting
+    public static <T> T resolveTreeWalkSegments(
+            T rootNode,
+            String mediaPath,
+            SegmentLookup<T> lookup,
+            NodeMapper<T> mapper) {
+        if (rootNode == null || mediaPath == null) {
+            throw new ItemNotFoundException();
+        }
+        T current = rootNode;
+        for (String directory : mediaPath.split("/")) {
+            if (directory.isEmpty()) {
+                continue;
+            }
+            SafFastItem matched = findDirectChildByName(lookup.listChildren(current), directory);
+            if (matched == null) {
+                throw new ItemNotFoundException();
+            }
+            current = mapper.map(matched);
+        }
+        return current;
     }
 }

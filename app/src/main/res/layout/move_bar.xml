@@ -28,6 +28,8 @@
                 android:id="@+id/new_folder"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:layout_gravity="center_vertical"
                 android:background="?selectableItemBackgroundBorderless"
                 android:clickable="true"
@@ -37,7 +39,8 @@
                 android:paddingTop="12dp"
                 android:paddingEnd="12dp"
                 android:paddingBottom="12dp"
-                android:src="@drawable/ic_create_new_folder" />
+                android:src="@drawable/ic_create_new_folder"
+                app:tint="?attr/colorOnPrimaryContainer" />
 
 
             <View
@@ -49,6 +52,8 @@
                 android:id="@+id/cancel_move"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:layout_gravity="center_vertical"
                 android:background="?selectableItemBackgroundBorderless"
                 android:clickable="true"
@@ -64,6 +69,8 @@
                 android:id="@+id/select_move"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:layout_gravity="center_vertical"
                 android:background="?selectableItemBackgroundBorderless"
                 android:clickable="true"

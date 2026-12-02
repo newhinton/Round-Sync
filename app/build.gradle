@@ -3,26 +3,60 @@ apply plugin: 'kotlin-android'
 apply plugin: 'kotlinx-serialization'
 
 android {
-    signingConfigs {
-        release {
-            keyAlias 'fdroid'
-            storeFile file('.config/android/roundsync.keystore')
+    // F-Droid rebuilds without our private key, then verifies the published APK.
+    def unsignedRelease = project.findProperty('unsignedRelease')?.toString()?.toBoolean() ?: false
+    // Release signing: credentials come from a git-ignored keystore.properties
+    // (local builds) or CB_* env vars (CI). Falls back to the debug key when
+    // neither is present so fresh checkouts still build an installable APK.
+    def keystoreProperties = new Properties()
+    def keystorePropertiesFile = rootProject.file("keystore.properties")
+    if (!unsignedRelease && keystorePropertiesFile.exists()) {
+        keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+    }
+    def releaseStorePath = unsignedRelease ? null : (keystoreProperties['storeFile'] ?: System.getenv('CB_STORE_FILE'))
+    def releaseKeyConfigured = releaseStorePath != null && file(releaseStorePath).exists() && file(releaseStorePath).length() > 0
+    def allowDebugReleaseSigning = project.findProperty('allowDebugReleaseSigning')?.toString()?.toBoolean() ?: false
+    def isReleaseRequested = gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') || it.toLowerCase() == 'build' }
+    if (isReleaseRequested && !unsignedRelease && !releaseKeyConfigured) {
+        if (System.getenv('CI') == 'true') {
+            throw new GradleException("CI release build requires a valid release keystore (CB_STORE_FILE).")
+        }
+        if (!allowDebugReleaseSigning) {
+            throw new GradleException(
+                "Release build requires keystore.properties or CB_STORE_FILE. " +
+                "Pass -PunsignedRelease=true for an unsigned build or -PallowDebugReleaseSigning=true to sign with the debug key."
+            )
         }
     }
-    ndkVersion project.properties['de.felixnuesse.extract.ndkVersion']
+    signingConfigs {
+        release {
+            if (releaseKeyConfigured) {
+                keyAlias = keystoreProperties['keyAlias'] ?: System.getenv('CB_KEY_ALIAS')
+                storeFile file(releaseStorePath)
+                storePassword = keystoreProperties['storePassword'] ?: System.getenv('CB_STORE_PASSWORD')
+                keyPassword = keystoreProperties['keyPassword'] ?: System.getenv('CB_KEY_PASSWORD')
+            }
+        }
+    }
+    ndkVersion project.properties['de.schuelken.cloudbridge.ndkVersion']
     defaultConfig {
         generatedDensities = []
         vectorDrawables.generatedDensities = []
-        applicationId 'de.felixnuesse.extract'
+        applicationId 'de.schuelken.cloudbridge'
         minSdkVersion 23
-        compileSdk 34
-        targetSdkVersion 34
-        versionCode 410 // last digit is reserved for ABI, only ever end on 0!
-        versionName '2.5.6'
+        compileSdk 36
+        targetSdkVersion 36
+        // CI overrides these for rolling development and stable builds.
+        // Allocation is commit_count * 20 for development and
+        // commit_count * 20 + 10 for stable; ABI outputs add 6-9.
+        // The stable workflow checks this default against the tagged commit count.
+        versionCode System.getenv('CB_VERSION_CODE') ? System.getenv('CB_VERSION_CODE').toInteger() : 33110
+        versionName System.getenv('CB_VERSION_NAME') ? System.getenv('CB_VERSION_NAME') : '1.1.2'
+        buildConfigField "boolean", "PLAY_DISTRIBUTION", "false"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "java.lang.String", "CLI", System.getenv('RCX_BUILD_CLI') ? System.getenv('RCX_BUILD_CLI') : "\"c03129b6-b09f-9cb4-8fcd-7f143b8f94ef\""
         buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + applicationId + ".vcp\"";
-        setProperty("archivesBaseName",  "roundsync_v"+versionName)
+        setProperty("archivesBaseName",  "cloudbridge_v"+versionName)
 
         externalNativeBuild {
             ndkBuild {
@@ -47,12 +81,17 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
+            // Strip debug symbols from the packaged .so files; Play Console
+            // extracts them for native (librclone) crash/ANR symbolization.
+            ndk {
+                debugSymbolLevel 'SYMBOL_TABLE'
+            }
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             manifestPlaceholders = [
                     appIcon: "@mipmap/ic_launcher",
                     appIconRound: "@mipmap/ic_launcher_round"
             ]
-            signingConfig signingConfigs.release
+            signingConfig unsignedRelease ? null : (releaseKeyConfigured ? signingConfigs.release : (allowDebugReleaseSigning ? signingConfigs.debug : null))
         }
     }
 
@@ -64,21 +103,44 @@ android {
 
     flavorDimensions += 'edition'
     productFlavors {
-        // Default GitHub and Google Play build
+        // Round-Sync edition flavor (currently identical to oss, kept for compatibility)
         rs {
             dimension 'edition'
         }
-        // OSS build
+        play {
+            dimension 'edition'
+            buildConfigField "boolean", "PLAY_DISTRIBUTION", "true"
+        }
+        // OSS build — the default for GitHub releases
         oss {
             dimension 'edition'
         }
     }
 
+    def hasTargetAbi = project.hasProperty('targetAbi')
+    def targetAbi = hasTargetAbi ? project.findProperty('targetAbi')?.toString()?.trim() : null
+    def validAbis = ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
+    if (hasTargetAbi) {
+        if (!targetAbi || !validAbis.contains(targetAbi)) {
+            throw new GradleException("Invalid targetAbi '${targetAbi ?: ''}'. Expected one of: ${validAbis.join(', ')}")
+        }
+        if (project.hasProperty('noAbiSplits')) {
+            throw new GradleException("Cannot combine -PtargetAbi with -PnoAbiSplits.")
+        }
+    }
+
     splits {
         abi {
-            enable true
+            // AAB builds fail while APK splits are enabled; pass -PnoAbiSplits for a bundle task
+            enable !project.hasProperty('noAbiSplits')
             reset()
-            include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+            if (targetAbi) {
+                include targetAbi
+            } else {
+                include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+            }
+            // Keep the universal output configured as the main output so AGP generates
+            // BuildConfig.VERSION_CODE from the base code (matching multi-ABI CI builds).
             universalApk true
         }
     }
@@ -120,8 +182,8 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-DEBUG"
             buildConfigField "java.lang.String", "VCP_AUTHORITY", "\"" + defaultConfig.applicationId + ".debug.vcp\"";
-            resValue("string", "app_name", "RS Debug")
-            resValue("string", "app_short_name", "RS Debug")
+            resValue("string", "app_name", "CB Debug")
+            resValue("string", "app_short_name", "CB Debug")
         }
     }
 
@@ -132,8 +194,14 @@ android {
 
     }
 
+    def abiToRcloneTask = [
+        'armeabi-v7a': ':rclone:buildArm',
+        'arm64-v8a'  : ':rclone:buildArm64',
+        'x86'        : ':rclone:buildx86',
+        'x86_64'     : ':rclone:buildx64',
+    ]
     gradle.projectsEvaluated {
-        preBuild.dependsOn(':rclone:buildAll')
+        preBuild.dependsOn(targetAbi ? abiToRcloneTask[targetAbi] : ':rclone:buildAll')
     }
 
     namespace 'ca.pkay.rcloneexplorer'
@@ -153,38 +221,36 @@ repositories {
 }
 
 dependencies {
-    implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.vectordrawable:vectordrawable:1.1.0'
     implementation 'androidx.cardview:cardview:1.0.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'androidx.browser:browser:1.8.0'
-    implementation 'androidx.legacy:legacy-support-v4:1.0.0'
+    implementation 'androidx.localbroadcastmanager:localbroadcastmanager:1.1.0'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'com.leinardi.android:speed-dial:3.3.0'
     implementation 'org.markdownj:markdownj-core:0.4'
-    implementation 'jp.wasabeef:recyclerview-animators:4.0.2'
-    implementation 'com.github.GrenderG:Toasty:1.5.2'
 
-    implementation 'com.google.android.material:material:1.11.0'
+    implementation 'com.google.android.material:material:1.14.0'
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'androidx.datastore:datastore-preferences:1.1.0'
 
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
+    // Coroutines used by WorkManager CoroutineWorker and asynchronous work
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+
 
     // Thumbnails
     implementation 'com.github.bumptech.glide:glide:4.16.0'
     implementation 'androidx.work:work-runtime-ktx:2.9.0'
-    implementation 'androidx.preference:preference:1.2.1'
-    annotationProcessor 'com.github.bumptech.glide:compiler:4.16.0'
     // REST Client
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    debugImplementation 'com.squareup.okhttp3:logging-interceptor:4.9.1'
     // JSON
-    implementation 'com.fasterxml.jackson.core:jackson-core:2.14.1'
-    implementation 'com.fasterxml.jackson.core:jackson-annotations:2.14.1'
-    implementation 'com.fasterxml.jackson.core:jackson-databind:2.14.1'
+    implementation 'com.fasterxml.jackson.core:jackson-core:2.18.3'
+    implementation 'com.fasterxml.jackson.core:jackson-annotations:2.18.3'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.3'
     // Timestmps
     implementation 'com.github.x0b:rfc3339parser:2.0.0'
     // SAF/WebDAV
@@ -199,12 +265,11 @@ dependencies {
     implementation 'com.github.AppIntro:AppIntro:6.3.1'
     // TEST
     testImplementation 'junit:junit:4.13.2'
+    // Android's JSONObject is a stub in local JVM tests.
+    testImplementation 'org.json:json:20240303'
     androidTestImplementation 'androidx.test:runner:1.5.2'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
 
     // Splash screen
     implementation("androidx.core:core-splashscreen:1.0.1")
-
-    //Updates
-    implementation 'com.github.Sharkaboi:AppUpdateChecker:v1.0.5'
 }
