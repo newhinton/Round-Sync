@@ -55,10 +55,11 @@ When filing a new bug report, answer all the questions in the template. This inc
 ## Developing
 You should first make sure you have:
 
-- Go 1.25+ installed and in your PATH
-- Java installed and in your PATH
+- Go 1.26+ (minimum version pinned in `gradle.properties`) installed and in your PATH
+- JDK 21 installed and in your PATH (bytecode targets Java 17)
 - Android SDK command-line tools installed OR the NDK version specified in `gradle.properties`
   installed
+- Clone with `--recurse-submodules` (or run `git submodule update --init`) to check out `rclone/src`
 
 You can then build the app normally from Android Studio or from CLI by running:
 

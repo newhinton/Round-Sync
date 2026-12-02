@@ -81,3 +81,7 @@ package-lock.json
 
 # Local ZCode IDE state
 .zcode/
+
+# Python bytecode caches (from helper scripts)
+__pycache__/
+*.py[cod]

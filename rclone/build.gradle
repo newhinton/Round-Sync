@@ -14,13 +14,15 @@
 //  - windows x64
 //
 // Prerequisites:
-//  - go 1.25+
+//  - go 1.26+ (minimum version pinned in gradle.properties)
 //  - Either Android SDK command-line tools, or the expected NDK version (see gradle.properties).
 //
 // rclone source:
-//  Cloned from the URL and ref specified in gradle.properties
+//  Tracked as a Git submodule at rclone/src and pinned in gradle.properties
 //  (de.schuelken.cloudbridge.rCloneRepoUrl and rCloneRef).
-//  To upgrade: change rCloneRef (or rCloneRepoUrl) and rebuild.
+//  To upgrade: update and stage the rclone/src submodule pointer together with
+//  de.schuelken.cloudbridge.rCloneRef (and rCloneRepoUrl if switching forks),
+//  then rebuild. Non-recursive checkouts fall back to cloning into rclone/cache/rclone-src.
 
 
 import java.nio.file.Paths
@@ -30,15 +32,28 @@ ext {
     NDK_TOOLCHAIN_VERSION = project.properties['de.schuelken.cloudbridge.ndkToolchainVersion']
     RCLONE_VERSION = project.properties['de.schuelken.cloudbridge.rCloneVersion']
     GO_REQ_VERSION = project.properties['de.schuelken.cloudbridge.goVersion']
+    GO_EXECUTABLE = project.findProperty('goExecutable')?.toString()?.trim()
+        ?: project.findProperty('de.schuelken.cloudbridge.goExecutable')?.toString()?.trim()
+        ?: 'go'
     RCLONE_OFFLINE = project.findProperty('rcloneOffline')?.toString()?.toBoolean() ?: false
 
     RCLONE_REPO_URL = project.findProperty('de.schuelken.cloudbridge.rCloneRepoUrl') ?: 'https://github.com/rclone/rclone.git'
     RCLONE_REF = project.findProperty('de.schuelken.cloudbridge.rCloneRef') ?: "v${RCLONE_VERSION}"
 
     PROJECT_DIR = projectDir.absolutePath
+    SUBMODULE_SRC_PATH = Paths.get(PROJECT_DIR, 'src').toString()
     CACHE_PATH = Paths.get(PROJECT_DIR, 'cache').toString()
+    CACHE_SRC_PATH = Paths.get(CACHE_PATH, 'rclone-src').toString()
     GOPATH = Paths.get(CACHE_PATH, 'gopath').toString()
     OUTPUT_BASE_PATH = Paths.get(PROJECT_DIR, '..', 'app', 'lib').toAbsolutePath().toString()
+}
+
+def hasSubmodule() {
+    return new File(SUBMODULE_SRC_PATH, '.git').exists()
+}
+
+def resolveRcloneSrcDir() {
+    return hasSubmodule() ? new File(SUBMODULE_SRC_PATH) : new File(CACHE_SRC_PATH)
 }
 
 def findSdkDir() {
@@ -146,7 +161,7 @@ def getOutputPath(abi) {
 }
 
 def getSourceVersion() {
-    def versionFile = Paths.get(CACHE_PATH, 'rclone-src', 'VERSION').toFile()
+    def versionFile = new File(resolveRcloneSrcDir(), 'VERSION')
     if (versionFile.exists()) {
         return versionFile.text.trim()
     }
@@ -176,7 +191,7 @@ def buildRclone(abi) {
                     environment 'GOSUMDB', 'off'
                     environment 'GOTOOLCHAIN', 'local'
                 }
-                workingDir Paths.get(CACHE_PATH, 'rclone-src').toString()
+                workingDir resolveRcloneSrcDir().absolutePath
                 def ldflags = "-s -w -X github.com/rclone/rclone/fs.Version=${getSourceVersion()}"
                 // The Go ELF linker defaults to 4 KiB for linux/amd64. Android also
                 // runs this executable on x86_64 devices with 16 KiB pages.
@@ -184,7 +199,7 @@ def buildRclone(abi) {
                     ldflags += " -R 16384"
                 }
                 commandLine (
-                    'go',
+                    GO_EXECUTABLE,
                     'build',
                     '-buildvcs=false',
                     '-tags',
@@ -202,13 +217,13 @@ def buildRclone(abi) {
 }
 
 task createRcloneModule {
-    onlyIf { !RCLONE_OFFLINE && !Paths.get(CACHE_PATH, 'go.mod').toFile().exists() }
+    onlyIf { !RCLONE_OFFLINE && !hasSubmodule() && !Paths.get(CACHE_PATH, 'go.mod').toFile().exists() }
     doLast {
         Paths.get(CACHE_PATH).toFile().mkdirs()
         exec {
             workingDir CACHE_PATH
             environment 'GOPATH', GOPATH
-            commandLine 'go', 'mod', 'init', 'rclone'
+            commandLine GO_EXECUTABLE, 'mod', 'init', 'rclone'
         }
     }
 }
@@ -220,7 +235,7 @@ task checkoutRclone(dependsOn: createRcloneModule) {
             if (RCLONE_OFFLINE) {
                 environment 'GOTOOLCHAIN', 'local'
             }
-            commandLine 'go', 'version'
+            commandLine GO_EXECUTABLE, 'version'
             standardOutput = goVersionOutput
         }
 
@@ -242,14 +257,44 @@ task checkoutRclone(dependsOn: createRcloneModule) {
             throw new GradleException("The required go version is: ${GO_REQ_VERSION}. You are running: ${goVersionOutput}")
         }
 
-        def srcDir = Paths.get(CACHE_PATH, 'rclone-src').toFile()
-
         if (!(RCLONE_REF ==~ /^[0-9a-f]{40}$/)) {
             throw new GradleException("de.schuelken.cloudbridge.rCloneRef must be a full 40-character commit SHA, got: ${RCLONE_REF}")
         }
+
+        def srcDir = resolveRcloneSrcDir()
+        if (hasSubmodule()) {
+            def revision = new ByteArrayOutputStream()
+            exec {
+                workingDir srcDir
+                commandLine 'git', 'rev-parse', 'HEAD'
+                standardOutput = revision
+            }
+            def resolvedSha = revision.toString().trim()
+            if (resolvedSha != RCLONE_REF) {
+                throw new GradleException(
+                    "rclone submodule at ${srcDir} is at ${resolvedSha}, expected ${RCLONE_REF} " +
+                    "(update the submodule pointer or de.schuelken.cloudbridge.rCloneRef in gradle.properties)."
+                )
+            }
+            if (RCLONE_OFFLINE) {
+                def changes = new ByteArrayOutputStream()
+                exec {
+                    workingDir srcDir
+                    commandLine 'git', 'status', '--porcelain', '--untracked-files=all'
+                    standardOutput = changes
+                }
+                if (!changes.toString().trim().isEmpty()) {
+                    throw new GradleException('Offline rclone submodule source must be clean, including untracked files.')
+                }
+            }
+            def version = getSourceVersion()
+            println "Using rclone submodule at verified commit: ${resolvedSha} version=${version}"
+            return
+        }
+
         if (RCLONE_OFFLINE) {
             if (!new File(srcDir, '.git').exists()) {
-                throw new GradleException('Offline rclone source is missing. Run scripts/prepare-fdroid.sh with network access first.')
+                throw new GradleException('Offline rclone source is missing. Initialize the rclone/src submodule or run scripts/prepare-fdroid.sh with network access first.')
             }
             def revision = new ByteArrayOutputStream()
             exec {
@@ -350,7 +395,7 @@ task clean {
         if (!RCLONE_OFFLINE) {
             exec {
                 environment 'GOPATH', GOPATH
-                commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
+                commandLine GO_EXECUTABLE, 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
             }
             delete CACHE_PATH
         }

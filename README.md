@@ -117,12 +117,15 @@ CloudBridge contains the Android app, an rclone build module, and the SAF/WebDAV
 
 | Requirement | Version or location |
 |---|---|
-| Java | JDK 17 |
+| Java | JDK 21 (CI & F-Droid; Java 17 bytecode target) |
 | Go | At least the version pinned in [gradle.properties](gradle.properties), currently 1.26.0 |
 | Android SDK and NDK | Install the SDK and the NDK version pinned in [gradle.properties](gradle.properties) |
 | SDK location | Set `sdk.dir` in `local.properties` or configure `ANDROID_HOME` |
 
 ```sh
+# Clone with the pinned rclone submodule (or run `git submodule update --init`)
+git clone --recurse-submodules https://github.com/thies2005/CloudBridge.git
+
 # Build the open-source edition
 ./gradlew assembleOssDebug
 ./gradlew assembleOssRelease
@@ -132,9 +135,9 @@ CloudBridge contains the Android app, an rclone build module, and the SAF/WebDAV
 ./gradlew lint -x :rclone:buildAll
 ```
 
-App builds trigger rclone cross-compilation. The first build downloads and caches the configured rclone source. Debug APKs are written to `app/build/outputs/apk/oss/debug/`; debug installs use the `.debug` application ID suffix.
+App builds trigger rclone cross-compilation from the `rclone/src` Git submodule (or download/cache rclone under `rclone/cache/` on non-recursive clones). Debug APKs are written to `app/build/outputs/apk/oss/debug/`; debug installs use the `.debug` application ID suffix.
 
-For rclone upgrades, update `de.schuelken.cloudbridge.rCloneRef` in [gradle.properties](gradle.properties) and rebuild. Keep fetched sources under `rclone/cache/` untouched. See [AGENTS.md](AGENTS.md) for repository conventions and required checks.
+For rclone upgrades, update and stage the `rclone/src` submodule pointer together with `de.schuelken.cloudbridge.rCloneRef` in [gradle.properties](gradle.properties), then rebuild. Keep fetched caches under `rclone/cache/` untouched. See [AGENTS.md](AGENTS.md) for repository conventions and required checks.
 
 ### Start a task from another app
 

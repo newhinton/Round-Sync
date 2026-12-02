@@ -5,9 +5,9 @@
 
 ### Required Software
 
-1. **Java Development Kit (JDK) 17**
-   - Download: https://adoptium.net/temurin/releases/?version=17
-   - Or use: `winget install EclipseAdoptium.Temurin.17.JDK`
+1. **Java Development Kit (JDK) 21** (bytecode targets Java 17)
+   - Download: https://adoptium.net/temurin/releases/?version=21
+   - Or use: `winget install EclipseAdoptium.Temurin.21.JDK`
    - Set `JAVA_HOME` environment variable
 
 2. **Android SDK**
@@ -21,11 +21,11 @@
    - Or run: `sdkmanager "ndk;29.0.14206865"`
    - Ensure NDK is installed to `%ANDROID_HOME%\ndk\29.0.14206865`
 
-4. **Go 1.25.0**
-   - Download: https://go.dev/dl/go1.25.0.windows-amd64.zip
+4. **Go 1.26.0** (minimum version pinned in `gradle.properties`)
+   - Download: https://go.dev/dl/go1.26.0.windows-amd64.zip
    - Extract and add to PATH
    - Or use: `winget install Golang.Go`
-   - Verify: `go version` (should show go1.25.0)
+   - Verify: `go version` (should show go1.26.0 or newer)
 
 5. **Git** (for cloning the repository)
    - Download: https://git-scm.com/download/win
@@ -37,9 +37,10 @@
 
 ```bash
 cd C:\Projects
-git clone https://github.com/thies2005/CloudBridge.git
+git clone --recurse-submodules https://github.com/thies2005/CloudBridge.git
 cd CloudBridge
 git pull origin master
+git submodule update --init
 ```
 
 ### 2. Verify Environment Variables
@@ -49,19 +50,19 @@ Open a **new** PowerShell window and check:
 ```powershell
 # Check Java
 echo $env:JAVA_HOME
-java -version  # Should show version 17.x
+java -version  # Should show version 21.x
 
 # Check Android SDK
 echo $env:ANDROID_HOME
 
 # Check Go
-go version  # Should show go1.25.0
+go version  # Should show go1.26.0 (or newer)
 ```
 
 If any are missing, set them temporarily for this session:
 
 ```powershell
-$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-17.0.12-hotspot"
+$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot"
 $env:ANDROID_HOME = "C:\Users\$env:USERNAME\AppData\Local\Android\Sdk"
 ```
 
@@ -79,7 +80,7 @@ $env:ANDROID_HOME = "C:\Users\$env:USERNAME\AppData\Local\Android\Sdk"
 ```
 
 This will:
-- Download rclone v1.74.0 and dependencies
+- Use the pinned `rclone/src` submodule (or clone into `rclone/cache/rclone-src` on non-recursive clones) and download Go dependencies
 - Build `librclone.so` for arm64-v8a (Pixel 9)
 
 **Expected output location:**
@@ -131,10 +132,10 @@ Your built APK will include:
 
 ### Go version mismatch
 ```
-The required go version is: 1.25.0
+The required go version is: 1.26.0
 You are running: go version go1.25.x windows/amd64
 ```
-**Solution:** Install Go 1.25.x exactly; the build verifies the required version.
+**Solution:** Install Go 1.26.0 or newer (matching `de.schuelken.cloudbridge.goVersion` in `gradle.properties`); the build verifies the minimum required version.
 
 ### NDK not found
 ```
@@ -156,7 +157,7 @@ org.gradle.jvmargs=-Xmx6144M
 
 ### rclone compilation fails
 If rclone build fails, check:
-1. Go version: `go version` (must be ~1.25.x)
+1. Go version: `go version` (must be >= 1.26.0, matching `gradle.properties`)
 2. NDK path: `echo $env:ANDROID_HOME\ndk`
 3. Available disk space (need ~2GB for Go module cache)
 

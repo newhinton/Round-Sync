@@ -1,10 +1,10 @@
 Manage cloud storage and local files together on Android. Browse folders, move and rename files, and upload or download what you need from your phone or tablet.
 
 CONNECT YOUR STORAGE
-Connect rclone-compatible services such as Internxt and Drime. Set up supported providers in the app, or import your existing rclone configuration.
+Connect rclone-compatible services including Google Drive, OneDrive, Dropbox, S3, WebDAV, SFTP, Internxt, and Drime. Set up supported providers directly in the app, or import your existing rclone configuration. For Internxt, sign in with a one-time 2FA code or enable Auto-Login (2FA Seed) so expiring sessions renew automatically for scheduled syncs.
 
 FIND FILES ACROSS DRIVES
-Search the current folder, include subfolders, or search across drives with offline indexing enabled. Narrow results by file type or size.
+Search the current folder, include subfolders, or search across drives with offline indexing enabled. Narrow results by file type, size, or date.
 
 SCHEDULE AND TRACK TRANSFERS
 Set up recurring copies and syncs, and see progress and estimated time remaining for active transfers when available.
@@ -15,7 +15,7 @@ Encrypt files before upload with a configured rclone Crypt remote. Stream media 
 WORK WITH ANDROID
 Share files to CloudBridge from other apps, and use Android’s file picker to access supported SD cards and USB storage. Choose from light, dark and AMOLED themes in the Material 3 Expressive interface.
 
-CloudBridge is open source under the GPLv3 license. It connects to storage you provide. Supported features depend on your provider and configuration.
+CloudBridge is open source under the GPLv3 license. It connects to storage you provide directly from your device with no middleman server. Supported features depend on your provider and configuration.
 
 Documentation: https://thies2005.github.io/CloudBridge/
 Source code and support: https://github.com/thies2005/CloudBridge

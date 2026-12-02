@@ -1,22 +1,51 @@
 # F-Droid publishing progress and procedure
 
-## Status — 11 November 2026
+## Status — 2 December 2026 (Track B hardening for v1.1.2)
 
-CloudBridge **1.0.5** has been submitted to official F-Droid. The app is **not
-listed yet**: inclusion review, acceptance and repository publication remain
-pending. The merge-request pipeline passed. A maintainer closed the request on
-8 November because its description did not follow the required template. The
-description and title were corrected, and linsui reopened the merge request
-on 9 November. Their open review thread asks for the build preparation helper
-to live in CloudBridge itself. The v1.0.5 recipe and its passing pipeline remain
-the live submission; the local v1.0.6 candidate addresses the request.
+[MR !56366](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/56366) remains
+open on `v1.0.6` (`32710`) with a passing CI pipeline since 11 November 2026.
+To remove the remaining review friction before cutting `v1.1.2` and pinging
+`@linsui`, the repository now implements the full Track B packaging cleanup:
 
-Local v1.0.6 validation: preparation passed with Go 1.26.0 and the exact
+- **GitHub CI aligned to JDK 21** (matching F-Droid's default Debian trixie
+  JDK), removing the Debian bookworm JDK 17 `sudo` workaround.
+- **`rclone/src` tracked as a Git submodule** pinned to
+  `de.schuelken.cloudbridge.rCloneRef`, eliminating runtime `git clone` and
+  `./gradlew` execution from `prebuild`.
+- **Single-ABI Gradle builds (`-PtargetAbi=<abi>`)** supporting four per-ABI
+  F-Droid build entries (`armeabi-v7a` `+6`, `arm64-v8a` `+7`, `x86` `+8`,
+  `x86_64` `+9`, ~30–33 MB each instead of one 110 MB universal APK).
+- **Source-built Go (`srclibs: go@go1.26.0`)** via
+  `de.schuelken.cloudbridge.goExecutable`, dropping the precompiled Go tarball
+  and the Gradle GitHub-API download workaround from `sudo`.
+- **Version-agnostic fixture pruning** in `scripts/fdroid_prepare.py` and glob
+  `scanignore` for `x/net@*/publicsuffix/data/{nodes,children}`, unlocking
+  `AutoUpdateMode: Version`, `UpdateCheckMode: Tags ^v[\d.]+$`, and
+  `VercodeOperation` (`%c + 6`..`%c + 9`).
+
+After tagging and verifying `v1.1.2`, update MR `!56366` with the four enabled
+per-ABI entries pinned to the full release SHA, verify all four per-ABI
+reproducible builds (`apksigcopier compare --unsigned` and F-Droid CI), update
+the MR checklist/description, and post a reply pinging `@linsui`.
+
+## Earlier status — 11 November 2026 (initial v1.0.5 submission, later updated to v1.0.6)
+
+CloudBridge **1.0.5** was initially submitted to official F-Droid. The app is
+**not listed yet**: inclusion review, acceptance and repository publication
+remain pending. The merge-request pipeline passed. A maintainer closed the
+request on 8 November because its description did not follow the required
+template. The description and title were corrected, and linsui reopened the
+merge request on 9 November. Their open review thread asked for the build
+preparation helper to live in CloudBridge itself. MR `!56366` was subsequently
+updated from `v1.0.5` (`32650`) to `v1.0.6` (`32710`, commit
+`ccea16c3645a0d2b3cadea38eda90531153f5169`) with the helper moved upstream into
+`scripts/fdroid_prepare.py`.
+
+Initial local v1.0.6 validation: preparation passed with Go 1.26.0 and the exact
 pinned rclone checkout, with the same production inputs before and after
 cleanup on all four ABIs. The offline unsigned OSS release build and release
-lint passed. The universal and four split APKs have the expected package,
-version and version codes (32710 and 32716–32719). The signed reference
-comparison and independent F-Droid CI still need the published release.
+lint passed. The universal and four split APKs had the expected package,
+version and version codes (32710 and 32716–32719).
 
 - [Packaging merge request !56366](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/56366)
 - [Original packaging request #4754](https://gitlab.com/fdroid/rfp/-/work_items/4754)
@@ -24,9 +53,11 @@ comparison and independent F-Droid CI still need the published release.
 - [Merge-request pipeline](https://gitlab.com/thies.schuelken/fdroiddata/-/pipelines/3042051820)
 - [Published v1.0.5 release](https://github.com/thies2005/CloudBridge/releases/tag/v1.0.5)
 
-The submitted application source is
-`ca270e3b54911291f1d8c75ef6343e53834b96b7`, with universal APK/AAB version code
-**32650** and application ID `de.schuelken.cloudbridge`.
+The initial v1.0.5 application source was
+`ca270e3b54911291f1d8c75ef6343e53834b96b7` (universal APK/AAB version code
+**32650**); the current live MR `!56366` entry is `v1.0.6` (`32710`, commit
+`ccea16c3645a0d2b3cadea38eda90531153f5169`) with application ID
+`de.schuelken.cloudbridge`.
 
 ## What has been completed
 
@@ -38,7 +69,7 @@ APK/AAB identities, signatures and release checksums were verified.
 The Android build uses the pinned rclone fork with `noselfupdate,nogui`, omitting
 the unused embedded browser GUI. The packaging helper checks all four ABI
 dependency graphs and protects production compiler/embedded inputs before
-removing explicitly listed unused dependency fixtures. Narrow scanner
+removing unused dependency fixtures and foreign-language bindings. Narrow scanner
 exceptions cover tracked test fixtures, the uncompiled GUI archive and two
 non-executable publicsuffix lookup tables. Automated checks do not replace
 F-Droid's license and inclusion review.
@@ -49,8 +80,9 @@ The existing developer signing certificate is retained:
 a352eceb86e3d2fdd6a68ff68ab0637e978b843c8d885fa79e87e16b0cd06993
 ```
 
-`Binaries` and `AllowedAPKSigningKeys` require the original developer-signed
-APK to match the source rebuild. F-Droid receives no private signing key.
+Per-ABI `binary:` entries (replacing the earlier top-level `Binaries`) and
+`AllowedAPKSigningKeys` require the original developer-signed APK to match the
+source rebuild. F-Droid receives no private signing key.
 
 ## Template correction and remaining review items
 
@@ -66,11 +98,13 @@ All 19 Reports-tab entries are explained: three minor permission notices and
 ABI/size, certificate and localized Fastlane metadata. The recipe and published
 release were not changed for this description-only correction.
 
-Three boxes remain unchecked rather than claiming unsupported compliance:
+In the archived v1.0.5 MR description ([FDROID_MR.md](FDROID_MR.md)), three
+boxes were left unchecked rather than claiming unsupported compliance:
 full inclusion-policy compliance, external rclone fetched rather than a Git
 submodule, and universal-only F-Droid distribution rather than separate ABI
-entries. The manual-update exception is also explained. These remain review
-questions; correcting the template does not establish acceptance.
+entries. The manual-update exception was also explained. Track B addresses the
+submodule, per-ABI, and auto-update items; full inclusion-policy compliance
+remains for maintainer review.
 
 The posted description checks original-author notification, but the linked
 evidence only establishes consent from the maintainer of the CloudBridge fork.
@@ -81,69 +115,70 @@ For every future new-app submission, retrieve the current template, retain all
 required headings/items, verify each assertion, explain exceptions and inspect
 the Reports tab even when CI passes. Never tick every box automatically.
 
-## Continue the current submission
+## Continue the current submission (Track B — v1.1.2 per-ABI splits)
 
-1. Review [the upstream helper](../scripts/fdroid_prepare.py) and the
-   [follow-up recipe](../fdroid/metadata/de.schuelken.cloudbridge.yml).
-   Its `prebuild` now calls `bash scripts/prepare-fdroid.sh --prune-fixtures`.
-   Use a fresh disposable checkout: pruning removes explicitly listed unused
-   fixture/binding paths and redundant module ZIPs from its Go cache. The
-   ordinary preparation command without this flag does not prune anything.
-2. Publish the new stable release with the existing signing identity once
-   authorized. The proposed code **32710** assumes one release commit on the
-   current base; recalculate it from the final full Git history if that changes.
-3. On the fork's existing `de.schuelken.cloudbridge` branch, replace the single
-   v1.0.5 entry with the tested v1.0.6 entry. Insert the full published SHA,
-   remove `disable` and delete `metadata/de.schuelken.cloudbridge/fdroid-prepare.patch`.
-   The new source already omits the three legacy images; the recipe needs no
-   `rm` entries for them. Retain both signing gates and rerun lint, build, source
-   scan, APK scan and reproducibility verification on that branch.
-4. Update the existing MR description using the current template. Replace
-   release links and CI evidence, explain any new Reports entries and correct
-   the original-author checkbox. Keep remaining policy, rclone submodule, ABI
-   and manual-update exceptions explicit. Reply in the existing helper thread
-   with the published source link and passing pipeline when available.
-5. Wait for F-Droid maintainers to accept and merge the request, complete their
-   independent build/verification and publish the repository entry. Add an
-   installation badge only after the listing is available.
-
-After the new pipeline passes, the reply to the review thread can be short:
-“The preparation helper now lives in CloudBridge at [published source link].
-The recipe invokes it directly and no longer carries `fdroid-prepare.patch`.
-The [new pipeline] passed the source scan, build and signed APK comparison.”
+1. Publish the `v1.1.2` stable release from `master` with the existing signing
+   identity (`a352eceb86e3d2fdd6a68ff68ab0637e978b843c8d885fa79e87e16b0cd06993`).
+   Calculate the base version code from full Git history (`commit_count * 20 + 10`);
+   the four per-ABI APKs use offsets `+6` (`armeabi-v7a`), `+7` (`arm64-v8a`),
+   `+8` (`x86`), and `+9` (`x86_64`).
+2. Copy [fdroid/metadata/de.schuelken.cloudbridge.yml](../fdroid/metadata/de.schuelken.cloudbridge.yml)
+   to `metadata/de.schuelken.cloudbridge.yml` on your `fdroiddata` fork's
+   `de.schuelken.cloudbridge` branch, replace `commit: v1.1.2` with the tag's
+   **full 40-character commit SHA**, verify the four per-ABI version codes and
+   `CurrentVersionCode`, and remove the `disable:` lines.
+3. Run `fdroid readmeta`, `fdroid rewritemeta de.schuelken.cloudbridge`,
+   `fdroid lint de.schuelken.cloudbridge`, and
+   `fdroid build --verbose de.schuelken.cloudbridge` (or let F-Droid GitLab CI
+   build all four entries). Require all four per-ABI unsigned APKs to pass
+   `apksigcopier compare --unsigned` against the four developer-signed GitHub
+   Release APKs and retain both `binary:` and `AllowedAPKSigningKeys`.
+4. Update MR `!56366`'s description with the `v1.1.2` release links, screenshots,
+   Reports-tab summary, and updated checklist, then **post a comment pinging
+   `@linsui`** noting the upstream `scripts/fdroid_prepare.py` move, `rclone/src`
+   submodule, per-ABI splits, `srclibs` Go build, `AutoUpdateMode: Version`, and
+   passing CI pipeline.
 
 ## Prepare a later release
 
 1. Follow the [shared release and signing guide](PUBLISHING.md): bump version
-   name/code, add release notes and the English Fastlane changelog, run required
-   checks and publish an immutable signed GitHub release.
-2. Update the fdroiddata build entry's version, code and full source commit SHA
-   together. Review toolchain pins and fixture handling against the new rclone
-   dependencies. Updates are currently manual (`AutoUpdateMode: None`).
-3. In the F-Droid environment, run `bash scripts/prepare-fdroid.sh --prune-fixtures` before scanning
-   and build with `unsignedRelease=true` and `rcloneOffline=true`. Keep ordinary
-   ABI splits enabled and select the universal unsigned APK.
-4. Run the metadata checks and full build:
+   name/code, update `rclone/src` and `rCloneRef` together if upgrading rclone,
+   add release notes and Fastlane changelogs, run required checks, and publish
+   an immutable signed GitHub release.
+2. With `AutoUpdateMode: Version`, `UpdateCheckMode: Tags ^v[\d.]+$`,
+   `VercodeOperation` (`%c + 6`..`%c + 9`), and `UpdateCheckData` enabled,
+   F-Droid's `checkupdates` detects new `vX.Y.Z` tags automatically and builds
+   all four per-ABI entries using `bash ../scripts/prepare-fdroid.sh --prune-fixtures`
+   and `-PunsignedRelease=true -PrcloneOffline=true -PtargetAbi=<abi>`.
+3. For manual local verification of any single ABI before tagging:
 
    ```sh
-   fdroid readmeta
-   fdroid rewritemeta de.schuelken.cloudbridge
-   fdroid lint de.schuelken.cloudbridge
-   fdroid build --verbose de.schuelken.cloudbridge
+   bash scripts/prepare-fdroid.sh --prune-fixtures
+   ./gradlew :app:assembleOssRelease -PunsignedRelease=true -PrcloneOffline=true -PtargetAbi=arm64-v8a --no-daemon
    ```
 
-5. Require a successful comparison with the signed APK from that exact release
-   and a passing hosted pipeline, then submit the fdroiddata update for review.
-   Use the actual F-Droid CI formatter environment: different YAML library
-   versions can produce formatting-only failures.
+   Compare all four per-ABI unsigned outputs (`armeabi-v7a`, `arm64-v8a`, `x86`,
+   `x86_64`) against the corresponding signed GitHub Release APKs with
+   `apksigcopier compare --unsigned`.
 
-## Download failures encountered during submission
+## Historical notes — v1.0.5 / v1.0.6 universal-only submission
 
-GitHub temporarily returned HTTP 503/504 for Gradle and the signed reference
-APK. These failures happened during downloads; the Android compilation itself
-succeeded. The Gradle recipe now fetches the official asset through GitHub's
-API, verifies the original pinned checksum and populates the standard caches.
-Both original Gradle launchers retain their independent verification.
+The steps below record the original single-APK (`v1.0.5` / `v1.0.6`, universal
+code `32710`, manual `AutoUpdateMode: None`) procedure superseded by Track B:
+
+1. Review [the upstream helper](../scripts/fdroid_prepare.py) and the
+   [follow-up recipe](../fdroid/metadata/de.schuelken.cloudbridge.yml).
+   Its `prebuild` called `bash scripts/prepare-fdroid.sh --prune-fixtures`.
+2. Replaced v1.0.5 with v1.0.6 (`32710`), removed `fdroid-prepare.patch`, and
+   verified the universal APK against GitHub Release v1.0.6.
+
+## Historical note — download failures during v1.0.5/v1.0.6 submission
+
+During the earlier v1.0.5/v1.0.6 submission, GitHub temporarily returned HTTP
+503/504 for Gradle and the signed reference APK. Those failures happened during
+downloads rather than Android compilation. The v1.0.6 recipe temporarily worked
+around them by fetching Gradle through GitHub's API; Track B removes that
+workaround so `gradlew-fdroid` uses the pinned `distributionSha256Sum` natively.
 
 A separate download-only CI diagnostic subsequently passed all four tested
 routes, including the exact canonical APK URL and F-Droid downloader. Retrying

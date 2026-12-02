@@ -1,4 +1,4 @@
-<!-- Based on fdroiddata Default.md, retrieved 8 November 2026. -->
+<!-- Archived v1.0.5 MR !56366 description as posted on 8 November 2026 (based on fdroiddata Default.md). Superseded by Track B (v1.1.2) once published; see docs/FDROID.md. -->
 
 
 

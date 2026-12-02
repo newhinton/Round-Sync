@@ -59,14 +59,14 @@
     responses — for example to list a directory, start a sync, or create a remote.
   </p>
   <ul>
-    <li>The exact rclone source is pinned in <code>gradle.properties</code> (<code>de.schuelken.cloudbridge.rCloneRepoUrl</code> and <code>rCloneRef</code>). Builds fetch that exact commit into <code>rclone/cache/</code>.</li>
+    <li>The exact rclone source is tracked as a Git submodule at <code>rclone/src</code> and pinned in <code>gradle.properties</code> (<code>de.schuelken.cloudbridge.rCloneRepoUrl</code> and <code>rCloneRef</code>). Non-recursive clones fall back to fetching that commit into <code>rclone/cache/rclone-src</code>.</li>
     <li>CloudBridge uses a project fork (<code>github.com/thies2005/rclone</code>) that adds an Internxt auto-token-renewal fix and other Android-specific patches.</li>
-    <li>Upgrading rclone normally means changing one line (<code>rCloneRef</code>) and rebuilding — the whole point of this setup is upgradeability.</li>
+    <li>Upgrading rclone means updating and staging the <code>rclone/src</code> submodule pointer together with <code>rCloneRef</code> and rebuilding — the whole point of this setup is upgradeability.</li>
     <li>Your rclone configuration (remotes, OAuth tokens, crypt passwords) is a normal rclone config file in the app's private storage. You can export or import it from within the app.</li>
   </ul>
 
   <h2 id="build-system">3. Build system</h2>
-  <p>Prerequisites: JDK 17, Go 1.25+, Android SDK with the NDK version pinned in <code>gradle.properties</code>.</p>
+  <p>Prerequisites: JDK 21 (Java 17 bytecode target), Go 1.26+ (minimum pinned in <code>gradle.properties</code>), Android SDK with the NDK version pinned in <code>gradle.properties</code>.</p>
   <pre><code>./gradlew assembleOssDebug     # debug APK
 ./gradlew assembleOssRelease   # signed release APKs
 ./gradlew bundleOssRelease -PnoAbiSplits   # AAB for Google Play</code></pre>
@@ -74,7 +74,7 @@
     <li><strong>Flavors:</strong> the <code>edition</code> dimension has <code>oss</code> (the standard build) and <code>rs</code>.</li>
     <li><strong>ABI splits:</strong> release builds produce one APK per ABI (arm64-v8a, armeabi-v7a, x86, x86_64) plus a universal APK. APK splitting must be disabled for AAB builds — that is what the <code>-PnoAbiSplits</code> switch does.</li>
     <li><strong>Signing:</strong> local builds read <code>keystore.properties</code> (git-ignored); CI reads <code>CB_STORE_FILE</code>, <code>CB_STORE_PASSWORD</code>, <code>CB_KEY_ALIAS</code>, <code>CB_KEY_PASSWORD</code> environment variables. If neither exists, the debug key is used so fresh checkouts still build.</li>
-    <li><strong>First build</strong> downloads the pinned rclone source and cross-compiles it for all four ABIs — expect roughly 20–30 minutes. Later builds are incremental.</li>
+    <li><strong>First build</strong> downloads Go modules and cross-compiles rclone from <code>rclone/src</code> (or fetches it into <code>rclone/cache/rclone-src</code> on non-recursive clones) for all four ABIs — expect roughly 20–30 minutes. Later builds are incremental.</li>
     <li><strong>Debug builds</strong> append <code>.debug</code> to the application id, so debug and release can be installed side by side.</li>
   </ul>
 
@@ -140,7 +140,7 @@
   <p>See the <a href="https://github.com/thies2005/CloudBridge/blob/master/docs/PUBLISHING.md">publishing guide</a> for Play uploads, F-Droid's developer-signed rebuild process and Obtainium configuration. Official F-Droid inclusion is still in preparation.</p>
 
   <h2 id="local-development">9. Local development</h2>
-  <pre><code>git clone https://github.com/thies2005/CloudBridge
+  <pre><code>git clone --recurse-submodules https://github.com/thies2005/CloudBridge
 cd CloudBridge
 ./gradlew assembleOssDebug
 # APK: app/build/outputs/apk/oss/debug/</code></pre>
@@ -153,7 +153,7 @@ cd CloudBridge
   <h2 id="troubleshooting">10. Troubleshooting</h2>
   <table>
     <tr><th>Symptom</th><th>Cause / fix</th></tr>
-    <tr><td>First build takes ~30 minutes</td><td>rclone is being downloaded and cross-compiled for four ABIs. Normal; subsequent builds are incremental.</td></tr>
+    <tr><td>First build takes ~30 minutes</td><td>Go modules are being downloaded and rclone is cross-compiled for four ABIs. Normal; subsequent builds are incremental.</td></tr>
     <tr><td><code>AAB build fails: Multiple shrunk-resources files</code></td><td>APK splits were enabled during a bundle build. Use <code>bundleOssRelease -PnoAbiSplits</code>.</td></tr>
     <tr><td>NDK / Go version mismatch</td><td>Both are pinned in <code>gradle.properties</code> (<code>ndkVersion</code>, <code>goVersion</code>) — install exactly those.</td></tr>
     <tr><td>Rclone behaves differently than upstream</td><td>The project uses its own fork with Android-specific fixes (for example Internxt token renewal). Compare against <code>rCloneRepoUrl</code>/<code>rCloneRef</code> in <code>gradle.properties</code>.</td></tr>

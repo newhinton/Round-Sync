@@ -19,8 +19,24 @@ if [[ "$actual_go" != "go$required_go" ]]; then
     exit 1
 fi
 
-GOTOOLCHAIN=local ./gradlew :rclone:checkoutRclone -PunsignedRelease=true --no-daemon --console=plain
-source_dir="$repo_dir/rclone/cache/rclone-src"
+required_rclone_ref=$(sed -n 's/^de\.schuelken\.cloudbridge\.rCloneRef=//p' gradle.properties | tr -d '\r')
+if [[ ! "$required_rclone_ref" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "de.schuelken.cloudbridge.rCloneRef must be a full 40-character SHA (got: $required_rclone_ref)." >&2
+    exit 1
+fi
+
+if [[ -e "$repo_dir/rclone/src/.git" ]]; then
+    source_dir="$repo_dir/rclone/src"
+    actual_rclone_ref=$(git -C "$source_dir" rev-parse HEAD)
+    if [[ "$actual_rclone_ref" != "$required_rclone_ref" ]]; then
+        echo "rclone/src submodule is at $actual_rclone_ref, expected $required_rclone_ref." >&2
+        exit 1
+    fi
+else
+    GOTOOLCHAIN=local ./gradlew :rclone:checkoutRclone -PunsignedRelease=true --no-daemon --console=plain
+    source_dir="$repo_dir/rclone/cache/rclone-src"
+fi
+
 if [[ -n "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]]; then
     echo 'The pinned rclone checkout must be clean before preparation.' >&2
     exit 1

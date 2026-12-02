@@ -14,8 +14,8 @@ if (-not (Test-Path ".\gradlew.bat")) {
 }
 
 Write-Host "[1/6] Checking environment..." -ForegroundColor Yellow
-Write-Host "  Note: Go version check is informational only." -ForegroundColor Cyan
-Write-Host "  Build works with Go 1.19.x through 1.25.x" -ForegroundColor Cyan
+Write-Host "  Note: Go version check is informational only; Gradle enforces gradle.properties." -ForegroundColor Cyan
+Write-Host "  Requires Go 1.26+ (minimum pinned in gradle.properties)." -ForegroundColor Cyan
 
 # Check Go
 $goVersion = go version 2>&1

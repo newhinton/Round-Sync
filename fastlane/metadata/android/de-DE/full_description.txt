@@ -1,10 +1,10 @@
 Verwalte deine Cloud-Speicher und lokalen Dateien in einer Android-App. Durchsuche Ordner, verschiebe oder benenne Dateien um und lade sie auf deinem Smartphone oder Tablet hoch und herunter.
 
 SPEICHER VERBINDEN
-Verbinde rclone-kompatible Dienste wie Internxt und Drime. Unterstützte Anbieter richtest du direkt in der App ein. Vorhandene rclone-Konfigurationen kannst du importieren.
+Verbinde rclone-kompatible Dienste wie Google Drive, OneDrive, Dropbox, S3, WebDAV, SFTP, Internxt und Drime. Unterstützte Anbieter richtest du direkt in der App ein oder importierst vorhandene rclone-Konfigurationen. Für Internxt kannst du dich per Einmal-2FA-Code anmelden oder Auto-Login (2FA-Seed) aktivieren, damit ablaufende Sitzungen für geplante Synchronisierungen automatisch erneuert werden.
 
 DATEIEN ÜBER MEHRERE SPEICHER HINWEG FINDEN
-Suche im aktuellen Ordner, in Unterordnern oder in allen Speichern mit aktiviertem Offline-Suchindex. Grenze die Ergebnisse nach Dateityp oder Größe ein.
+Suche im aktuellen Ordner, in Unterordnern oder in allen Speichern mit aktiviertem Offline-Suchindex. Grenze die Ergebnisse nach Dateityp, Größe oder Datum ein.
 
 ÜBERTRAGUNGEN PLANEN UND VERFOLGEN
 Plane regelmäßige Kopier- und Synchronisierungsaufgaben. Sieh bei laufenden Übertragungen den Fortschritt und, sofern verfügbar, die geschätzte Restzeit.
@@ -15,7 +15,7 @@ Verschlüssele Dateien vor dem Hochladen mit einer eingerichteten rclone-Crypt-V
 MIT ANDROID VERBUNDEN
 Teile Dateien aus anderen Apps mit CloudBridge. Über die Android-Dateiauswahl erreichst du unterstützte SD-Karten und USB-Speicher. Die Material-3-Expressive-Oberfläche bietet ein helles Design, einen Dunkelmodus und ein AMOLED-Design.
 
-CloudBridge ist freie Software unter der GPLv3 und stellt keinen eigenen Cloud-Speicher bereit. Welche Funktionen verfügbar sind, hängt vom Anbieter und deiner Konfiguration ab.
+CloudBridge ist freie Software unter der GPLv3 und stellt keinen eigenen Cloud-Speicher bereit. Verbindungen laufen direkt zwischen deinem Gerät und deinem Anbieter ohne Zwischenserver. Welche Funktionen verfügbar sind, hängt vom Anbieter und deiner Konfiguration ab.
 
 Dokumentation: https://thies2005.github.io/CloudBridge/
 Quellcode und Hilfe: https://github.com/thies2005/CloudBridge

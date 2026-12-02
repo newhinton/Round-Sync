@@ -50,8 +50,8 @@ android {
         // Allocation is commit_count * 20 for development and
         // commit_count * 20 + 10 for stable; ABI outputs add 6-9.
         // The stable workflow checks this default against the tagged commit count.
-        versionCode System.getenv('CB_VERSION_CODE') ? System.getenv('CB_VERSION_CODE').toInteger() : 33070
-        versionName System.getenv('CB_VERSION_NAME') ? System.getenv('CB_VERSION_NAME') : '1.1.1'
+        versionCode System.getenv('CB_VERSION_CODE') ? System.getenv('CB_VERSION_CODE').toInteger() : 33110
+        versionName System.getenv('CB_VERSION_NAME') ? System.getenv('CB_VERSION_NAME') : '1.1.2'
         buildConfigField "boolean", "PLAY_DISTRIBUTION", "false"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "java.lang.String", "CLI", System.getenv('RCX_BUILD_CLI') ? System.getenv('RCX_BUILD_CLI') : "\"c03129b6-b09f-9cb4-8fcd-7f143b8f94ef\""
@@ -117,12 +117,30 @@ android {
         }
     }
 
+    def hasTargetAbi = project.hasProperty('targetAbi')
+    def targetAbi = hasTargetAbi ? project.findProperty('targetAbi')?.toString()?.trim() : null
+    def validAbis = ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
+    if (hasTargetAbi) {
+        if (!targetAbi || !validAbis.contains(targetAbi)) {
+            throw new GradleException("Invalid targetAbi '${targetAbi ?: ''}'. Expected one of: ${validAbis.join(', ')}")
+        }
+        if (project.hasProperty('noAbiSplits')) {
+            throw new GradleException("Cannot combine -PtargetAbi with -PnoAbiSplits.")
+        }
+    }
+
     splits {
         abi {
             // AAB builds fail while APK splits are enabled; pass -PnoAbiSplits for a bundle task
             enable !project.hasProperty('noAbiSplits')
             reset()
-            include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+            if (targetAbi) {
+                include targetAbi
+            } else {
+                include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+            }
+            // Keep the universal output configured as the main output so AGP generates
+            // BuildConfig.VERSION_CODE from the base code (matching multi-ABI CI builds).
             universalApk true
         }
     }
@@ -176,8 +194,14 @@ android {
 
     }
 
+    def abiToRcloneTask = [
+        'armeabi-v7a': ':rclone:buildArm',
+        'arm64-v8a'  : ':rclone:buildArm64',
+        'x86'        : ':rclone:buildx86',
+        'x86_64'     : ':rclone:buildx64',
+    ]
     gradle.projectsEvaluated {
-        preBuild.dependsOn(':rclone:buildAll')
+        preBuild.dependsOn(targetAbi ? abiToRcloneTask[targetAbi] : ':rclone:buildAll')
     }
 
     namespace 'ca.pkay.rcloneexplorer'

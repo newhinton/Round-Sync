@@ -39,14 +39,16 @@ secrets remain `CB_KEYSTORE_BASE64`, `CB_STORE_PASSWORD`, `CB_KEY_ALIAS` and
 
 ## 2. Publish the next stable GitHub release
 
-`v1.0.5` is the release prepared for Obtainium and F-Droid submission. Its
-universal APK and Play AAB use version code **32650**. The Android build omits
-rclone's unused embedded web GUI using the `nogui` build tag. The rclone fork
-retains its normal GUI in default builds. Do not move existing tags or replace
-published APKs. For later releases:
+`v1.0.5` (universal/AAB version code **32650**) was the initial release
+submitted for Obtainium and F-Droid inclusion. The Android build omits rclone's
+unused embedded web GUI using the `nogui` build tag; the rclone fork retains its
+normal GUI in default builds. Do not move existing tags or replace published
+APKs. For every new stable release:
 
 1. Finish the release changes. Update `versionName` and `versionCode` together
-   in `app/build.gradle`, and add `docs/releases/<version>.md`.
+   in `app/build.gradle` (and update the `rclone/src` submodule pointer together
+   with `de.schuelken.cloudbridge.rCloneRef` in `gradle.properties` if upgrading
+   rclone), and add `docs/releases/<version>.md`.
 2. The default code must equal **release commit count × 20 + 10**, using full
    Git history. Include the release commit itself in that count. For one new
    commit on the current branch, calculate `(git rev-list --count HEAD + 1) *
@@ -104,55 +106,45 @@ code. You do not upload an APK to Play for this AAB-based workflow.
 ## 4. Submit the developer-signed build to official F-Droid
 
 The current submission is [MR !56366](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/56366).
-See [F-Droid progress and follow-up steps](FDROID.md) for the tested recipe,
-validation results and remaining review steps. Use the existing merge request
-for the v1.0.6 follow-up.
+See [F-Droid progress and follow-up steps](FDROID.md) for the Track B per-ABI
+recipe, validation results, and remaining review steps.
 
 The draft recipe is
 [`fdroid/metadata/de.schuelken.cloudbridge.yml`](../fdroid/metadata/de.schuelken.cloudbridge.yml).
-It is intentionally disabled and targets the unpublished `v1.0.6` candidate.
-Its proposed code is **32710**, based on a single commit on top of the current
-base. Recalculate against the final release commit as described in the
-[release guide](releases/README.md). After publication, pin the tag's **full
-immutable source commit SHA** and actual version code in fdroiddata.
+It is intentionally disabled and targets the upcoming `v1.1.2` release using
+four per-ABI build entries (`+6` `armeabi-v7a`, `+7` `arm64-v8a`, `+8` `x86`,
+`+9` `x86_64`). Recalculate the base code (`commit_count * 20 + 10`) against
+the final release commit as described in the [release guide](releases/README.md).
+After publication, pin the tag's **full 40-character immutable commit SHA** and
+actual per-ABI version codes in `fdroiddata`.
 
-`Binaries` points to the signed stable universal APK, and
+Each build entry's `binary:` points to its signed stable per-ABI APK, and
 `AllowedAPKSigningKeys` pins the existing certificate. With this combination,
-F-Droid distributes your original signed APK only after successfully rebuilding
-and verifying it. A failed comparison must block publication; do not remove
-these fields or switch to an F-Droid signing key to bypass it.
+F-Droid distributes your original signed APKs only after successfully rebuilding
+and verifying each ABI. A failed comparison must block publication; do not
+remove these fields or switch to an F-Droid signing key to bypass it.
 
 1. Create a GitLab account and fork
-   [fdroiddata](https://gitlab.com/fdroid/fdroiddata). Clone your fork and create
-   a branch for CloudBridge.
+   [fdroiddata](https://gitlab.com/fdroid/fdroiddata). Clone your fork and use
+   the `de.schuelken.cloudbridge` branch.
 2. Copy the draft to `metadata/de.schuelken.cloudbridge.yml` in that checkout.
-   Replace the build and `CurrentVersion` values with the prepared stable
-   release. Ensure the selected commit includes both preparation scripts and
-   the offline/unsigned Gradle options. Remove the old fdroiddata helper patch.
-   Keep the certificate pin unchanged.
-3. Provision the release's toolchain in the F-Droid environment: **JDK 17**,
-   exact **Go 1.26.0**, SDK platform 36 and **NDK 29.0.14206865** for the current
-   configuration. Read `gradle.properties` at the selected tag for future
-   releases. Install Go outside the source tree, put it on `PATH`, and match
-   the actual JDK patch and Android build-tools used by GitHub. Those latter
-   versions are not yet pinned by this repository, so a successful comparison
-   must establish them before calling the recipe reproducible.
-4. Run the preparation script with network access. It checks the exact Go
-   version, fetches the pinned public rclone source and downloads its Go
-   modules. The draft calls it from `prebuild` with `--prune-fixtures`, which
-   requires Python 3.9+ and a disposable checkout with a fresh Go module cache.
-   The subsequent native rebuild
-   uses local dependencies with Go's proxy, checksum lookup and automatic
-   toolchain download disabled. Gradle dependencies must also be provisioned
-   before attempting a completely network-disabled Gradle build.
-5. Review F-Droid's source and dependency scan. The helper compares production
-   inputs for all four ABIs before and after removing listed unused fixtures
-   and redundant module ZIPs. Extracted source and ZIP hashes remain; the
-   recipe retains narrow scan exceptions from the previous passing build.
-   Preparation does not establish dependency/license compliance. Keep
-   downloaded compiler binaries outside the source cache.
-6. Once the environment and new release values are correct, remove the draft
-   build's `disable` entry **in your fdroiddata fork**, then run:
+   Replace the version, per-ABI version codes, `CurrentVersion`/`CurrentVersionCode`,
+   and full source commit SHA with the published stable release, and remove the
+   `disable:` lines. Keep the certificate pin unchanged.
+3. The F-Droid recipe uses **JDK 21** (Debian trixie default, matching GitHub
+   CI), builds **Go 1.26.0** from F-Droid's official `srclibs: go@go1.26.0`
+   (bootstrapped with `trixie-backports` `golang-go`), checks out the
+   `rclone/src` Git submodule (`submodules: true`), installs SDK platform 36 /
+   build-tools 35.0.0, and pins **NDK 29.0.14206865**. Read `gradle.properties`
+   at the selected tag for future releases.
+4. During `prebuild`, the recipe runs `bash ../scripts/prepare-fdroid.sh --prune-fixtures`
+   with network access. It verifies the exact Go version and `rclone/src`
+   submodule SHA, downloads Go modules, and prunes unused fixture/foreign-binding
+   paths while asserting that all four ABI production Go graphs are unchanged
+   and `cmd/gui` is excluded. The subsequent offline Gradle build runs with
+   `-PunsignedRelease=true -PrcloneOffline=true -PtargetAbi=<abi>` and
+   `de.schuelken.cloudbridge.goExecutable=$$go$$/bin/go`.
+5. Run the metadata checks, formatter, and build in your `fdroiddata` fork:
 
    ```sh
    fdroid readmeta
@@ -161,35 +153,34 @@ these fields or switch to an F-Droid signing key to bypass it.
    fdroid build --verbose de.schuelken.cloudbridge
    ```
 
-7. Require successful package/version checks and compare the unsigned output
-   with the signed universal APK from that exact release. For a separate local
-   comparison, install the `apksigcopier` tool and run:
+6. Require successful package/version checks and compare **all four** per-ABI
+   unsigned outputs (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`) against the
+   matching developer-signed GitHub Release APKs:
 
    ```sh
-   apksigcopier compare --unsigned upstream-signed.apk locally-built-unsigned.apk
+   apksigcopier compare --unsigned upstream-signed-<abi>.apk locally-built-unsigned-<abi>.apk
    ```
 
-   Investigate mismatches with `diffoscope`. A local comparison is useful, but
-   the independent F-Droid server rebuild and publication verification remain
-   the acceptance gate. Keep ordinary APK splits enabled and select the
-   universal output; `-PnoAbiSplits` is only for the AAB build.
-8. Commit the tested metadata to your fork's existing CloudBridge branch to
-   update [MR !56366](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/56366).
-   Explain the fork's
-   Internxt/Drime support and maintenance improvements, link the source and
-   release, and state that **developer-signed reproducible distribution is
-   required from the first release**. Respond to build and policy review.
-9. Wait for acceptance, successful server verification and repository
-   publication. Only then add an F-Droid installation badge. Further releases
-   initially need new tested build entries in fdroiddata; auto-update is
-   disabled until the initial recipe and toolchain are established. Review
-   inherited upstream tags before enabling automatic tag checks.
+   Investigate any mismatch with `diffoscope`. A local comparison is useful,
+   but the independent F-Droid server rebuild and publication verification
+   remain the acceptance gate. Keep `universalApk true` configured under
+   `-PtargetAbi` so AGP keeps `BuildConfig.VERSION_CODE` at the base code
+   (matching multi-ABI CI builds), and collect only the named `<abi>` split APK.
+7. Commit the formatted (`fdroid rewritemeta`) and tested metadata to your
+   fork's `de.schuelken.cloudbridge` branch to update
+   [MR !56366](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/56366),
+   update the MR description/checklist, and ping the reviewer (`@linsui`).
+8. Wait for acceptance, successful server verification, and repository
+   publication. Only then add an F-Droid installation badge. With
+   `AutoUpdateMode: Version`, `UpdateCheckMode: Tags ^v[\d.]+$`,
+   `VercodeOperation` (`%c + 6`..`%c + 9`), and `UpdateCheckData`, future
+   `vX.Y.Z` tags can be detected automatically once accepted.
 
-For a local unsigned verification build after preparation:
+For a local unsigned verification build of a single ABI after preparation:
 
 ```sh
 bash scripts/prepare-fdroid.sh --prune-fixtures
-./gradlew :app:assembleOssRelease -PunsignedRelease=true -PrcloneOffline=true --no-daemon
+./gradlew :app:assembleOssRelease -PunsignedRelease=true -PrcloneOffline=true -PtargetAbi=arm64-v8a --no-daemon
 ```
 
 `unsignedRelease` deliberately produces an unsigned APK without reading signing
@@ -198,8 +189,10 @@ Normal GitHub CI still requires the existing private key. `rcloneOffline`
 checks the pinned Git revision and rejects tracked and untracked source changes.
 The offline clean task preserves source/modules and removes compiled native
 libraries. F-Droid source tarballs omit `.git`, so rebuilding that archive alone
-is not yet supported: start from the tagged application checkout and fetch the
-pinned rclone checkout again during network-enabled preparation. The application
+is not yet supported: start from the tagged application checkout with its
+`rclone/src` Git submodule initialized (`git clone --recurse-submodules` or
+`git submodule update --init`) and run network-enabled preparation
+(`scripts/prepare-fdroid.sh --prune-fixtures`). The application
 checkout also provides the revision embedded by the Android build tools.
 Do not silently skip source verification for a tarball rebuild.
 

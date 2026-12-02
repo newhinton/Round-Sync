@@ -29,24 +29,24 @@ Android cloud file manager wrapping [rclone](https://rclone.org). Fork of RCX / 
 
 Keep this repository easy to upgrade from upstream rclone.
 
-- The rclone source is controlled by `de.schuelken.cloudbridge.rCloneRepoUrl` and `de.schuelken.cloudbridge.rCloneRef` in `gradle.properties`.
-- To upgrade rclone, prefer changing only `rCloneRef` (and `rCloneRepoUrl` only if switching forks), then rebuild.
-- Do not modify generated or fetched rclone source under `rclone/cache/`.
+- The rclone source is tracked as a Git submodule at `rclone/src` and pinned by `de.schuelken.cloudbridge.rCloneRepoUrl` and `de.schuelken.cloudbridge.rCloneRef` in `gradle.properties`.
+- To upgrade rclone, update and stage the `rclone/src` submodule pointer together with `rCloneRef` (and `rCloneRepoUrl` / `.gitmodules` only if switching forks), then rebuild.
+- Do not modify generated or fetched rclone caches under `rclone/cache/`.
 - Do not reintroduce the deprecated `rclone/patches/` flow. The fork already contains project-specific rclone changes, including Internxt auto-token-renewal.
 - Prefer Android-side integration changes in `app/` over Go-side changes in rclone.
 - If a Go-side rclone change is unavoidable, keep it in the rclone fork at `https://github.com/thies2005/rclone`; do not vendor local source patches here.
 
 ## Build
 
-Prerequisites: Go 1.25+, JDK 17, Android SDK with NDK. Versions are pinned in `gradle.properties`; check there first if builds break.
+Prerequisites: Go 1.26+, JDK 21 (Java 17 bytecode target), Android SDK with NDK. Versions are pinned in `gradle.properties`; check there first if builds break.
 
 ```sh
 ./gradlew assembleOssDebug
 ./gradlew assembleOssRelease
 ```
 
-- `app:preBuild` depends on `:rclone:buildAll`, so app builds trigger rclone cross-compilation.
-- First build downloads and caches rclone source in `rclone/cache/`.
+- `app:preBuild` depends on `:rclone:buildAll` (or the matching per-ABI task when `-PtargetAbi=<abi>` is passed), so app builds trigger rclone cross-compilation.
+- Clone with `--recurse-submodules` (or run `git submodule update --init`) to use the pinned `rclone/src` submodule; non-recursive checkouts fall back to cloning rclone into `rclone/cache/rclone-src`.
 - APK output is under `app/build/outputs/apk/oss/debug/`.
 - ABI splits: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, `universal`.
 

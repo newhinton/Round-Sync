@@ -1,0 +1,3 @@
+[submodule "rclone/src"]
+	path = rclone/src
+	url = https://github.com/thies2005/rclone.git
