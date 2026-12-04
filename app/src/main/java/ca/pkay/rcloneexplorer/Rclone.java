@@ -689,6 +689,12 @@ public class Rclone {
         String remoteSection = (remotePath.compareTo("//" + remoteName) == 0) ? remoteName + ":" + localRemotePath : remoteName + ":" + localRemotePath + remotePath;
 
         ArrayList<String> defaultParameter = new ArrayList<>(Arrays.asList("--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"));
+        // pcloud fails on multi-threaded transfers (default since rclone 1.67; applies to
+        // uploads and downloads alike) for large files, so keep it to a single stream
+        if (remoteItem.isRemoteType(RemoteItem.PCLOUD)) {
+            defaultParameter.add("--multi-thread-streams");
+            defaultParameter.add("1");
+        }
         ArrayList<String> directionParameter = new ArrayList<>();
 
         if(useMD5Sum){
@@ -751,7 +757,13 @@ public class Rclone {
 
         localFilePath = encodePath(localFilePath);
 
-        command = createCommandWithOptions("copy", remoteFilePath, localFilePath, "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log");
+        ArrayList<String> args = new ArrayList<>(Arrays.asList("copy", remoteFilePath, localFilePath, "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"));
+        // --multi-thread-streams=1 for pcloud: see sync() above
+        if (remote.isRemoteType(RemoteItem.PCLOUD)) {
+            args.add("--multi-thread-streams");
+            args.add("1");
+        }
+        command = createCommandWithOptions(args);
 
         String[] env = getRcloneEnv();
         try {
@@ -783,7 +795,13 @@ public class Rclone {
             path = (uploadPath.compareTo("//" + remoteName) == 0) ? remoteName + ":" + localRemotePath : remoteName + ":" + localRemotePath + uploadPath;
         }
 
-        command = createCommandWithOptions("copy", uploadFile, path, "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log");
+        // --multi-thread-streams=1 for pcloud: see sync() above
+        ArrayList<String> args = new ArrayList<>(Arrays.asList("copy", uploadFile, path, "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"));
+        if (remote.isRemoteType(RemoteItem.PCLOUD)) {
+            args.add("--multi-thread-streams");
+            args.add("1");
+        }
+        command = createCommandWithOptions(args);
 
         String[] env = getRcloneEnv();
         try {
