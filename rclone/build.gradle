@@ -197,7 +197,7 @@ task checkoutRclone(type: Exec, dependsOn: createRcloneModule) {
     }
     println "You are building rclone v${RCLONE_VERSION}"
 
-    commandLine 'go', 'get', '-v', '-d', "${RCLONE_MODULE}@v${RCLONE_VERSION}"
+    commandLine 'go', 'get', "${RCLONE_MODULE}@v${RCLONE_VERSION}"
 }
 
 task buildArm(dependsOn: checkoutRclone) {
