@@ -52,6 +52,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -685,8 +686,11 @@ public class MainActivity extends AppCompatActivity
 
             ContentResolver resolver = context.getContentResolver();
             String mime = resolver.getType(uris[0]);
+            boolean isZip = "application/zip".equals(mime)
+                    || (mime == null && uris[0].getPath() != null
+                        && uris[0].getPath().toLowerCase(Locale.ROOT).endsWith(".zip"));
 
-            if(mime.equals("application/zip")) {
+            if(isZip) {
                 try {
                     boolean validRclone = rclone.copyConfigFileFromZip(uris[0]);
                     if(!validRclone) {
