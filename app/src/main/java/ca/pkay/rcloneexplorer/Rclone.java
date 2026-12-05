@@ -521,6 +521,23 @@ public class Rclone {
     }
 
     @Nullable
+    public Process authorize(List<String> options) {
+        String[] command = createCommand("authorize");
+        String[] opt = options.toArray(new String[0]);
+        String[] commandWithOptions = new String[command.length + opt.length];
+
+        System.arraycopy(command, 0, commandWithOptions, 0, command.length);
+        System.arraycopy(opt, 0, commandWithOptions, command.length, opt.length);
+
+        try {
+            return getRuntimeProcess(commandWithOptions);
+        } catch (IOException e) {
+            FLog.e(TAG, "authorize: error starting rclone", e);
+            return null;
+        }
+    }
+
+    @Nullable
     public HashMap<String, String> getConfig(String name) {
         String[] command = createCommand("config", "dump");
         StringBuilder output = new StringBuilder();

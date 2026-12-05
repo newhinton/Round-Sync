@@ -8,13 +8,22 @@ import ca.pkay.rcloneexplorer.InteractiveRunner;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.util.FLog;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.ref.WeakReference;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.net.ssl.HttpsURLConnection;
 
 /**
  * Provides utility methods for authorization of OAuth remotes
@@ -76,6 +85,13 @@ public class OauthHelper {
     }
 
     /**
+     * Cancel any active OAuth attempt and release port 53682.
+     */
+    public static void cancelCurrentAuth() {
+        oauthProcessToken.forceRelease();
+    }
+
+    /**
      * Save the options in the rclone config file and start the OAuth authentication process
      * @param options a list of rclone options, starting with remote name and type
      * @param rclone the rclone to use
@@ -86,6 +102,10 @@ public class OauthHelper {
         // Since authorization uses a fixed port, shut down previous attempt.
         oauthProcessToken.forceRelease();
 
+        if (shouldResolveOneDrivePrimaryDrive(options)) {
+            return createOneDriveWithOauth(options, rclone, context);
+        }
+
         Process process = rclone.configCreate(options);
         if (null == process) {
             return false;
@@ -93,13 +113,196 @@ public class OauthHelper {
         UrlAuthThread currentAuth = new OauthHelper.UrlAuthThread(process, context);
         oauthProcessToken.acquire(currentAuth);
         currentAuth.start();
+        drainStreamAsync(process.getInputStream());
         try {
             process.waitFor();
         } catch (InterruptedException e) {
             FLog.d(TAG, "Auth stopped by process interrupt");
             currentAuth.forceStop();
+            return false;
         }
         return 0 == process.exitValue();
+    }
+
+    private static boolean shouldResolveOneDrivePrimaryDrive(List<String> options) {
+        if (options == null || options.size() < 2 || !"onedrive".equals(options.get(1))) {
+            return false;
+        }
+        String region = getOptionValue(options, "region");
+        if (region != null && !region.isEmpty() && !"global".equals(region)) {
+            return false;
+        }
+        return getOptionValue(options, "drive_id") == null
+                && getOptionValue(options, "config_driveid") == null
+                && getOptionValue(options, "token") == null;
+    }
+
+    private static String getOptionValue(List<String> options, String key) {
+        for (int i = 2; i + 1 < options.size(); i += 2) {
+            if (key.equals(options.get(i))) {
+                return options.get(i + 1);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * OneDrive accounts often return multiple entries from /me/drives (including internal
+     * metadata/bundle drives), which causes non-interactive `rclone config create` to block
+     * waiting for interactive drive selection (#386). Authorize first via `rclone authorize`,
+     * resolve the user's primary drive via `/v1.0/me/drive`, and pass `drive_id` and `drive_type`
+     * explicitly to `rclone config create --non-interactive`.
+     */
+    private static boolean createOneDriveWithOauth(ArrayList<String> options, Rclone rclone, Context context) {
+        ArrayList<String> authArgs = new ArrayList<>();
+        authArgs.add("onedrive");
+        String clientId = getOptionValue(options, "client_id");
+        String clientSecret = getOptionValue(options, "client_secret");
+        if (clientId != null && !clientId.isEmpty() && clientSecret != null && !clientSecret.isEmpty()) {
+            authArgs.add(clientId);
+            authArgs.add(clientSecret);
+        }
+        authArgs.add("--auth-no-open-browser");
+
+        Process authProcess = rclone.authorize(authArgs);
+        if (authProcess == null) {
+            return false;
+        }
+
+        UrlAuthThread currentAuth = new OauthHelper.UrlAuthThread(authProcess, context);
+        oauthProcessToken.acquire(currentAuth);
+        currentAuth.start();
+
+        StringBuilder stdoutBuilder = new StringBuilder();
+        Thread stdoutReader = new Thread(() -> {
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(authProcess.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    stdoutBuilder.append(line).append('\n');
+                }
+            } catch (IOException ignored) {
+            }
+        });
+        stdoutReader.start();
+
+        try {
+            int authExit = authProcess.waitFor();
+            stdoutReader.join(2000);
+            if (authExit != 0) {
+                return false;
+            }
+        } catch (InterruptedException e) {
+            FLog.d(TAG, "OneDrive auth stopped by process interrupt");
+            currentAuth.forceStop();
+            return false;
+        }
+
+        Matcher tokenMatcher = Pattern.compile("--->\\s*(\\{.*?\\})\\s*<---", Pattern.DOTALL)
+                .matcher(stdoutBuilder.toString());
+        if (!tokenMatcher.find()) {
+            FLog.e(TAG, "createOneDriveWithOauth: could not parse token from rclone authorize output");
+            return false;
+        }
+        String tokenJson = tokenMatcher.group(1);
+        if (tokenJson == null || tokenJson.isEmpty()) {
+            return false;
+        }
+
+        String driveId = null;
+        String driveType = null;
+        try {
+            JSONObject tokenObj = new JSONObject(tokenJson);
+            String accessToken = tokenObj.optString("access_token", "");
+            if (!accessToken.isEmpty()) {
+                JSONObject driveInfo = fetchPrimaryOneDrive(accessToken);
+                if (driveInfo != null) {
+                    driveId = driveInfo.optString("id", null);
+                    driveType = driveInfo.optString("driveType", null);
+                }
+            }
+        } catch (JSONException e) {
+            FLog.e(TAG, "createOneDriveWithOauth: invalid token JSON", e);
+            return false;
+        }
+
+        if (driveId == null || driveId.isEmpty() || driveType == null || driveType.isEmpty()) {
+            FLog.e(TAG, "createOneDriveWithOauth: failed to resolve primary drive_id/drive_type");
+            return false;
+        }
+
+        ArrayList<String> createOptions = new ArrayList<>(options);
+        createOptions.add("token");
+        createOptions.add(tokenJson);
+        createOptions.add("drive_id");
+        createOptions.add(driveId);
+        createOptions.add("drive_type");
+        createOptions.add(driveType);
+        createOptions.add("config_refresh_token");
+        createOptions.add("false");
+        createOptions.add("--non-interactive");
+
+        Process createProcess = rclone.configCreate(createOptions);
+        if (createProcess == null) {
+            return false;
+        }
+        drainStreamAsync(createProcess.getInputStream());
+        drainStreamAsync(createProcess.getErrorStream());
+        try {
+            return createProcess.waitFor() == 0;
+        } catch (InterruptedException e) {
+            createProcess.destroy();
+            return false;
+        }
+    }
+
+    private static JSONObject fetchPrimaryOneDrive(String accessToken) {
+        HttpsURLConnection conn = null;
+        try {
+            URL url = new URL("https://graph.microsoft.com/v1.0/me/drive");
+            conn = (HttpsURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+            conn.setRequestProperty("Accept", "application/json");
+
+            if (conn.getResponseCode() != HttpsURLConnection.HTTP_OK) {
+                FLog.w(TAG, "fetchPrimaryOneDrive: HTTP %d", conn.getResponseCode());
+                return null;
+            }
+
+            StringBuilder response = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    response.append(line);
+                }
+            }
+            return new JSONObject(response.toString());
+        } catch (IOException | JSONException e) {
+            FLog.e(TAG, "fetchPrimaryOneDrive: error querying /me/drive", e);
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static void drainStreamAsync(InputStream stream) {
+        Thread drainer = new Thread(() -> {
+            byte[] buffer = new byte[1024];
+            try (InputStream in = stream) {
+                while (in.read(buffer) != -1) {
+                    // discard output to prevent pipe buffer deadlock
+                }
+            } catch (IOException ignored) {
+            }
+        });
+        drainer.setDaemon(true);
+        drainer.start();
     }
 
     /**

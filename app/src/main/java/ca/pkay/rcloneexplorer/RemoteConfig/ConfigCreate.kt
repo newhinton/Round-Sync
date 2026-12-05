@@ -47,6 +47,7 @@ class ConfigCreate internal constructor(
 
     override fun onCancelled() {
         super.onCancelled()
+        OauthHelper.cancelCurrentAuth()
         process?.destroy()
     }
 
