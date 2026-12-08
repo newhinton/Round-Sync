@@ -7,6 +7,7 @@ import androidx.browser.customtabs.CustomTabsIntent;
 import ca.pkay.rcloneexplorer.InteractiveRunner;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.util.FLog;
+import de.felixnuesse.extract.applock.AppLock;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -161,6 +162,7 @@ public class OauthHelper {
         CustomTabsIntent.Builder builder = new CustomTabsIntent.Builder();
         CustomTabsIntent customTabsIntent = builder.build();
         try {
+            AppLock.expectExternalActivity();
             customTabsIntent.launchUrl(context, Uri.parse(url));
         } catch (SecurityException e) {
             // This happens if a buggy third party component is registered for

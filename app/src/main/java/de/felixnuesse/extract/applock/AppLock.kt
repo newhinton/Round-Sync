@@ -52,6 +52,19 @@ object AppLock : Application.ActivityLifecycleCallbacks {
     /** How long to wait before retrying a cache wipe that was postponed by pending uploads. */
     private const val CACHE_WIPE_RETRY_MS = 60_000L
 
+    /**
+     * Minimum grace period while the user is in an activity the app opened itself and expects
+     * to come back from (system file picker, OAuth login in the browser, system settings, ...).
+     * Bounded, so the app still locks if the user never comes back.
+     */
+    private const val EXTERNAL_ACTIVITY_GRACE_MS = 5 * 60_000L
+
+    /**
+     * [expectExternalActivity] only applies if the app actually goes to the background within
+     * this time, so a launch that failed does not extend the next unrelated grace period.
+     */
+    private const val EXTERNAL_ACTIVITY_LAUNCH_WINDOW_MS = 3_000L
+
     private val APP_PACKAGES = listOf("ca.pkay.rcloneexplorer", "de.felixnuesse.extract")
     private val EXCLUDED_ACTIVITIES = setOf<Class<out Activity>>(
         UnlockActivity::class.java,
@@ -71,6 +84,10 @@ object AppLock : Application.ActivityLifecycleCallbacks {
     @Volatile
     var isUnlocked = false
         private set
+
+    /** [SystemClock.elapsedRealtime] of the last [expectExternalActivity] call, 0 if none. */
+    @Volatile
+    private var externalActivityRequestedAt = 0L
 
     /**
      * When the grace period ends, in [SystemClock.elapsedRealtime] (keeps counting during deep
@@ -151,6 +168,23 @@ object AppLock : Application.ActivityLifecycleCallbacks {
             .setSubtitle(context.getString(R.string.app_lock_prompt_subtitle))
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
+    }
+
+    /**
+     * Call right before the app launches an activity of another app that the user is expected
+     * to come back from, e.g. a file picker, the OAuth login or a system settings page.
+     * Leaving the app this way does not lock it immediately, even with a grace period of 0.
+     */
+    @JvmStatic
+    fun expectExternalActivity() {
+        externalActivityRequestedAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun consumeExternalActivityRequest(): Boolean {
+        val requestedAt = externalActivityRequestedAt
+        externalActivityRequestedAt = 0L
+        return requestedAt != 0L &&
+                SystemClock.elapsedRealtime() - requestedAt <= EXTERNAL_ACTIVITY_LAUNCH_WINDOW_MS
     }
 
     /**
@@ -280,6 +314,8 @@ object AppLock : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(activity: Activity) {
         startedActivities++
+        // Either we are back, or the launched activity was one of ours: nothing to wait for.
+        externalActivityRequestedAt = 0L
         // The delayed lock may not have run (device asleep, process frozen); check the deadline.
         lockIfDue()
         // Back within the grace period: stay unlocked.
@@ -306,7 +342,10 @@ object AppLock : Application.ActivityLifecycleCallbacks {
     override fun onActivityStopped(activity: Activity) {
         startedActivities = (startedActivities - 1).coerceAtLeast(0)
         if (startedActivities == 0 && !activity.isChangingConfigurations && isUnlocked) {
-            val grace = gracePeriodMillis(activity)
+            var grace = gracePeriodMillis(activity)
+            if (consumeExternalActivityRequest()) {
+                grace = maxOf(grace, EXTERNAL_ACTIVITY_GRACE_MS)
+            }
             backgroundedAt = System.currentTimeMillis()
             lockDeadline = SystemClock.elapsedRealtime() + grace
             if (grace == 0L) {

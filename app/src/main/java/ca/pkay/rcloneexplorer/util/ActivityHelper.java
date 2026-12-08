@@ -21,6 +21,7 @@ import androidx.fragment.app.Fragment;
 import androidx.preference.PreferenceManager;
 
 import ca.pkay.rcloneexplorer.R;
+import de.felixnuesse.extract.applock.AppLock;
 import es.dmoral.toasty.Toasty;
 
 public class ActivityHelper {
@@ -49,6 +50,7 @@ public class ActivityHelper {
                 FLog.w(TAG, "tryStartActivityForResult: fragment is not attached, can't start");
                 return;
             }
+            AppLock.expectExternalActivity();
             fragment.startActivityForResult(intent, requestCode);
         } catch (ActivityNotFoundException e) {
             showErrorToast(fragment.getContext(), intent);
@@ -57,6 +59,7 @@ public class ActivityHelper {
 
     public static void tryStartActivityForResult(Activity activity, Intent intent, int requestCode) {
         try {
+            AppLock.expectExternalActivity();
             activity.startActivityForResult(intent, requestCode);
         } catch (ActivityNotFoundException e) {
             showErrorToast(activity, intent);
