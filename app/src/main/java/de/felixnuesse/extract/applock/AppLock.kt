@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import androidx.biometric.BiometricManager
@@ -64,19 +65,37 @@ object AppLock : Application.ActivityLifecycleCallbacks {
     private lateinit var appContext: Context
     private var startedActivities = 0
 
-    private val lockRunnable = Runnable { lock() }
-    private val cacheWipeRetryRunnable = Runnable { wipeCacheAsync() }
+    private val lockRunnable = Runnable { lockIfDue() }
+    private val cacheWipeRetryRunnable = Runnable { wipeCacheAsync(wipeCutoff) }
 
     @Volatile
     var isUnlocked = false
         private set
 
+    /**
+     * When the grace period ends, in [SystemClock.elapsedRealtime] (keeps counting during deep
+     * sleep). The handler only triggers the lock early; it is not reliable on its own because
+     * Handler delays use uptime, which stops while the device sleeps, and cached processes
+     * may be frozen. The deadline is therefore re-checked whenever the lock state matters.
+     */
+    @Volatile
+    private var lockDeadline = Long.MAX_VALUE
+
+    /** Wall clock time the app was last left, used to decide which cached files to wipe. */
+    @Volatile
+    private var backgroundedAt = 0L
+
+    @Volatile
+    private var wipeCutoff = 0L
+
     fun install(application: Application) {
         appContext = application.applicationContext
         application.registerActivityLifecycleCallbacks(this)
         // The process may have been killed during a grace period, before the cache was wiped.
+        // Only wipe files from before this process started, so files that are being written
+        // right now (e.g. by SharingActivity) are kept.
         if (isEnabled(appContext)) {
-            wipeCacheAsync()
+            wipeCacheAsync(System.currentTimeMillis())
         }
     }
 
@@ -97,6 +116,7 @@ object AppLock : Application.ActivityLifecycleCallbacks {
      */
     @JvmStatic
     fun isLocked(context: Context): Boolean {
+        lockIfDue()
         return isEnabled(context) && !isUnlocked
     }
 
@@ -114,8 +134,10 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         return BiometricManager.from(context).canAuthenticate(AUTHENTICATORS)
     }
 
+    @Synchronized
     fun markUnlocked() {
         handler.removeCallbacks(lockRunnable)
+        lockDeadline = Long.MAX_VALUE
         val wasLocked = !isUnlocked
         isUnlocked = true
         if (wasLocked) {
@@ -146,15 +168,18 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         }
     }
 
-    private fun lock() {
-        handler.removeCallbacks(lockRunnable)
-        if (!isUnlocked) {
+    /** Locks the app if the grace period has run out. Safe to call from any thread. */
+    @Synchronized
+    private fun lockIfDue() {
+        if (!isUnlocked || SystemClock.elapsedRealtime() < lockDeadline) {
             return
         }
+        handler.removeCallbacks(lockRunnable)
+        lockDeadline = Long.MAX_VALUE
         FLog.d(TAG, "Locking app")
         isUnlocked = false
         notifyDocumentsProvider()
-        wipeCacheAsync()
+        wipeCacheAsync(backgroundedAt)
     }
 
     private fun isAppActivity(activity: Activity): Boolean {
@@ -187,11 +212,15 @@ object AppLock : Application.ActivityLifecycleCallbacks {
      * Deletes the external cache, which holds files downloaded for opening in other apps and
      * files shared into the app for uploading. Postponed while upload/download work is pending,
      * because that work may still read files from the cache. Update APKs are kept.
+     *
+     * @param cutoff only files last modified before this wall clock time are deleted, so files
+     * that are still being written in the background are not pulled away underneath the writer.
      */
-    private fun wipeCacheAsync() {
+    private fun wipeCacheAsync(cutoff: Long) {
         if (!::appContext.isInitialized) {
             return
         }
+        wipeCutoff = maxOf(wipeCutoff, cutoff)
         handler.removeCallbacks(cacheWipeRetryRunnable)
         ioExecutor.execute {
             if (isUnlocked || !isEnabled(appContext)) {
@@ -202,15 +231,22 @@ object AppLock : Application.ActivityLifecycleCallbacks {
                 handler.postDelayed(cacheWipeRetryRunnable, CACHE_WIPE_RETRY_MS)
                 return@execute
             }
+            val cutoffNow = wipeCutoff
             appContext.externalCacheDirs.filterNotNull().forEach { dir ->
                 dir.listFiles()?.forEach { child ->
-                    if (!child.name.endsWith(".apk", ignoreCase = true)) {
-                        deleteQuietly(child)
+                    if (!isUpdateApk(child)) {
+                        deleteOlderThan(child, cutoffNow)
                     }
                 }
             }
             FLog.d(TAG, "External cache wiped")
         }
+    }
+
+    /** Update APKs are downloaded by UpdateUserchoiceReceiver as roundsync_<version>-...apk */
+    private fun isUpdateApk(file: File): Boolean {
+        return file.isFile && file.name.startsWith("roundsync_") &&
+                file.name.endsWith(".apk", ignoreCase = true)
     }
 
     private fun hasPendingEphemeralWork(): Boolean {
@@ -225,9 +261,16 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         }
     }
 
-    private fun deleteQuietly(file: File) {
-        if (!file.deleteRecursively()) {
-            FLog.w(TAG, "Could not delete %s", file.name)
+    private fun deleteOlderThan(root: File, cutoff: Long) {
+        root.walkBottomUp().forEach { file ->
+            val delete = if (file.isDirectory) {
+                file.list().isNullOrEmpty()
+            } else {
+                file.lastModified() < cutoff
+            }
+            if (delete && !file.delete()) {
+                FLog.w(TAG, "Could not delete %s", file.name)
+            }
         }
     }
 
@@ -237,8 +280,11 @@ object AppLock : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(activity: Activity) {
         startedActivities++
+        // The delayed lock may not have run (device asleep, process frozen); check the deadline.
+        lockIfDue()
         // Back within the grace period: stay unlocked.
         handler.removeCallbacks(lockRunnable)
+        lockDeadline = Long.MAX_VALUE
         if (requiresUnlock(activity)) {
             // Hide the content until the user is authenticated, so it does not flash
             // before UnlockActivity covers it.
@@ -261,8 +307,10 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         startedActivities = (startedActivities - 1).coerceAtLeast(0)
         if (startedActivities == 0 && !activity.isChangingConfigurations && isUnlocked) {
             val grace = gracePeriodMillis(activity)
+            backgroundedAt = System.currentTimeMillis()
+            lockDeadline = SystemClock.elapsedRealtime() + grace
             if (grace == 0L) {
-                lock()
+                lockIfDue()
             } else {
                 handler.postDelayed(lockRunnable, grace)
             }
