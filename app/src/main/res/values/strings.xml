@@ -618,6 +618,37 @@
     <string name="preference_category_header_rclone">Rclone</string>
     <string name="preference_category_header_updates">Updates</string>
     <string name="preference_category_header_reports">Reports</string>
+    <string name="preference_category_header_security">Security</string>
+    <string name="app_lock_title">Biometric lock</string>
+    <string name="app_lock_summary">Require fingerprint, face or device credential to open the app</string>
+    <string name="app_lock_prompt_title">Unlock Round Sync</string>
+    <string name="app_lock_prompt_subtitle">Confirm your identity to continue</string>
+    <string name="app_lock_locked_title">Round Sync is locked</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_unavailable">Biometric authentication is currently unavailable. Please try again.</string>
+    <string name="app_lock_not_available_setup">Set up a fingerprint, face unlock or a screen lock on your device first.</string>
+    <string name="app_lock_disabled_no_credentials">Biometric lock was disabled because no screen lock or biometrics are set up on this device.</string>
+    <string name="app_lock_grace_period_title">Lock after</string>
+    <string name="app_lock_grace_period_dialog_title">Lock after leaving the app</string>
+    <string name="app_lock_grace_immediately">Immediately</string>
+    <string name="app_lock_grace_30s">30 seconds</string>
+    <string name="app_lock_grace_90s">90 seconds</string>
+    <string name="app_lock_grace_5m">5 minutes</string>
+    <string name="app_lock_grace_15m">15 minutes</string>
+    <string-array name="app_lock_grace_period_entries">
+        <item>@string/app_lock_grace_immediately</item>
+        <item>@string/app_lock_grace_30s</item>
+        <item>@string/app_lock_grace_90s</item>
+        <item>@string/app_lock_grace_5m</item>
+        <item>@string/app_lock_grace_15m</item>
+    </string-array>
+    <string-array name="app_lock_grace_period_values" translatable="false">
+        <item>0</item>
+        <item>30</item>
+        <item>90</item>
+        <item>300</item>
+        <item>900</item>
+    </string-array>
     <string name="pref_proxy_user">Username</string>
     <string name="pref_proxy_password">Password</string>
     <string name="intro_update_checks_title">Update Notifications</string>
