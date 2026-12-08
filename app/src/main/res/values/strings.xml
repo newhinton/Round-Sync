@@ -618,6 +618,16 @@
     <string name="preference_category_header_rclone">Rclone</string>
     <string name="preference_category_header_updates">Updates</string>
     <string name="preference_category_header_reports">Reports</string>
+    <string name="preference_category_header_security">Security</string>
+    <string name="app_lock_title">Biometric lock</string>
+    <string name="app_lock_summary">Require fingerprint, face or device credential to open the app</string>
+    <string name="app_lock_prompt_title">Unlock Round Sync</string>
+    <string name="app_lock_prompt_subtitle">Confirm your identity to continue</string>
+    <string name="app_lock_locked_title">Round Sync is locked</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_unavailable">Biometric authentication is currently unavailable. Please try again.</string>
+    <string name="app_lock_not_available_setup">Set up a fingerprint, face unlock or a screen lock on your device first.</string>
+    <string name="app_lock_disabled_no_credentials">Biometric lock was disabled because no screen lock or biometrics are set up on this device.</string>
     <string name="pref_proxy_user">Username</string>
     <string name="pref_proxy_password">Password</string>
     <string name="intro_update_checks_title">Update Notifications</string>

@@ -11,6 +11,14 @@
         android:title="@string/pref_locale"
         app:summary="%s" />
 
+    <PreferenceCategory app:title="@string/preference_category_header_security">
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="@string/pref_key_app_lock"
+            app:summary="@string/app_lock_summary"
+            app:title="@string/app_lock_title" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="@string/preference_category_header_thumbnails">
         <SwitchPreferenceCompat
             app:defaultValue="true"
