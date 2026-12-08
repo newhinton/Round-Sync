@@ -5,28 +5,51 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.WindowManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.preference.PreferenceManager
+import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.VirtualContentProvider
+import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
+import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Locks the app behind biometric (or device credential) authentication.
  *
- * The app is considered locked as soon as no activity of the app is visible anymore
- * (app moved to background, screen turned off, ...). The next time one of our activities
- * is resumed, the [UnlockActivity] is shown on top of it until the user authenticates.
+ * Once no activity of the app is visible anymore (app moved to background, screen turned
+ * off, ...), a configurable grace period starts. When it runs out the app is locked:
+ * - the next time one of our activities is shown, [UnlockActivity] covers it until the
+ *   user authenticates,
+ * - the documents provider ([VirtualContentProvider]) stops serving remotes to other apps,
+ * - the external cache (files downloaded for viewing or shared for uploading) is wiped.
+ *
+ * While the lock is enabled, all activities use FLAG_SECURE so their content does not show
+ * up in the recent apps overview or in screenshots.
  */
 object AppLock : Application.ActivityLifecycleCallbacks {
+
+    private const val TAG = "AppLock"
 
     /**
      * Biometrics with fallback to the device PIN/pattern/password.
      * This combination is supported on all API levels by androidx.biometric.
      */
     const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+
+    const val DEFAULT_GRACE_PERIOD_SECONDS = 90
+
+    /** How long to wait before retrying a cache wipe that was postponed by pending uploads. */
+    private const val CACHE_WIPE_RETRY_MS = 60_000L
 
     private val APP_PACKAGES = listOf("ca.pkay.rcloneexplorer", "de.felixnuesse.extract")
     private val EXCLUDED_ACTIVITIES = setOf<Class<out Activity>>(
@@ -35,14 +58,26 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         ShortcutServiceActivity::class.java
     )
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private lateinit var appContext: Context
     private var startedActivities = 0
+
+    private val lockRunnable = Runnable { lock() }
+    private val cacheWipeRetryRunnable = Runnable { wipeCacheAsync() }
 
     @Volatile
     var isUnlocked = false
         private set
 
     fun install(application: Application) {
+        appContext = application.applicationContext
         application.registerActivityLifecycleCallbacks(this)
+        // The process may have been killed during a grace period, before the cache was wiped.
+        if (isEnabled(appContext)) {
+            wipeCacheAsync()
+        }
     }
 
     fun isEnabled(context: Context): Boolean {
@@ -57,6 +92,22 @@ object AppLock : Application.ActivityLifecycleCallbacks {
     }
 
     /**
+     * True if the lock is enabled and the user has not authenticated (or the grace period ran out).
+     * Used by components that expose data without an activity, like the documents provider.
+     */
+    @JvmStatic
+    fun isLocked(context: Context): Boolean {
+        return isEnabled(context) && !isUnlocked
+    }
+
+    fun gracePeriodMillis(context: Context): Long {
+        val value = PreferenceManager.getDefaultSharedPreferences(context)
+            .getString(context.getString(R.string.pref_key_app_lock_grace_period), null)
+        val seconds = value?.toIntOrNull() ?: DEFAULT_GRACE_PERIOD_SECONDS
+        return seconds.coerceAtLeast(0) * 1000L
+    }
+
+    /**
      * @return one of the BiometricManager.BIOMETRIC_* status codes.
      */
     fun canAuthenticate(context: Context): Int {
@@ -64,7 +115,12 @@ object AppLock : Application.ActivityLifecycleCallbacks {
     }
 
     fun markUnlocked() {
+        handler.removeCallbacks(lockRunnable)
+        val wasLocked = !isUnlocked
         isUnlocked = true
+        if (wasLocked) {
+            notifyDocumentsProvider()
+        }
     }
 
     fun buildPromptInfo(context: Context): BiometricPrompt.PromptInfo {
@@ -75,23 +131,118 @@ object AppLock : Application.ActivityLifecycleCallbacks {
             .build()
     }
 
+    /**
+     * Adds or removes FLAG_SECURE depending on whether the lock is enabled. Call again after
+     * toggling the setting so the current screen is updated immediately.
+     */
+    fun applySecureFlag(activity: Activity) {
+        if (!isAppActivity(activity)) {
+            return
+        }
+        if (isEnabled(activity)) {
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun lock() {
+        handler.removeCallbacks(lockRunnable)
+        if (!isUnlocked) {
+            return
+        }
+        FLog.d(TAG, "Locking app")
+        isUnlocked = false
+        notifyDocumentsProvider()
+        wipeCacheAsync()
+    }
+
+    private fun isAppActivity(activity: Activity): Boolean {
+        val name = activity.javaClass.name
+        return APP_PACKAGES.any { name.startsWith(it) }
+    }
+
     private fun requiresUnlock(activity: Activity): Boolean {
         if (isUnlocked || !isEnabled(activity)) {
             return false
         }
-        val clazz = activity.javaClass
-        if (clazz in EXCLUDED_ACTIVITIES) {
+        if (activity.javaClass in EXCLUDED_ACTIVITIES) {
             return false
         }
-        return APP_PACKAGES.any { clazz.name.startsWith(it) }
+        return isAppActivity(activity)
+    }
+
+    private fun notifyDocumentsProvider() {
+        if (!::appContext.isInitialized) {
+            return
+        }
+        try {
+            appContext.contentResolver.notifyChange(VirtualContentProvider.getRootUri(), null)
+        } catch (e: Exception) {
+            FLog.w(TAG, "Could not notify documents provider", e)
+        }
+    }
+
+    /**
+     * Deletes the external cache, which holds files downloaded for opening in other apps and
+     * files shared into the app for uploading. Postponed while upload/download work is pending,
+     * because that work may still read files from the cache. Update APKs are kept.
+     */
+    private fun wipeCacheAsync() {
+        if (!::appContext.isInitialized) {
+            return
+        }
+        handler.removeCallbacks(cacheWipeRetryRunnable)
+        ioExecutor.execute {
+            if (isUnlocked || !isEnabled(appContext)) {
+                return@execute
+            }
+            if (hasPendingEphemeralWork()) {
+                FLog.d(TAG, "Transfers pending, postponing cache wipe")
+                handler.postDelayed(cacheWipeRetryRunnable, CACHE_WIPE_RETRY_MS)
+                return@execute
+            }
+            appContext.externalCacheDirs.filterNotNull().forEach { dir ->
+                dir.listFiles()?.forEach { child ->
+                    if (!child.name.endsWith(".apk", ignoreCase = true)) {
+                        deleteQuietly(child)
+                    }
+                }
+            }
+            FLog.d(TAG, "External cache wiped")
+        }
+    }
+
+    private fun hasPendingEphemeralWork(): Boolean {
+        return try {
+            WorkManager.getInstance(appContext)
+                .getWorkInfosByTag(EphemeralWorker::class.java.name)
+                .get()
+                .any { !it.state.isFinished }
+        } catch (e: Exception) {
+            FLog.w(TAG, "Could not query pending work, assuming there is some", e)
+            true
+        }
+    }
+
+    private fun deleteQuietly(file: File) {
+        if (!file.deleteRecursively()) {
+            FLog.w(TAG, "Could not delete %s", file.name)
+        }
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+        applySecureFlag(activity)
     }
 
     override fun onActivityStarted(activity: Activity) {
         startedActivities++
-    }
-
-    override fun onActivityResumed(activity: Activity) {
+        // Back within the grace period: stay unlocked.
+        handler.removeCallbacks(lockRunnable)
         if (requiresUnlock(activity)) {
+            // Hide the content until the user is authenticated, so it does not flash
+            // before UnlockActivity covers it.
+            activity.window.decorView.visibility = View.INVISIBLE
             val intent = Intent(activity, UnlockActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
             activity.startActivity(intent)
@@ -99,14 +250,25 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         }
     }
 
-    override fun onActivityStopped(activity: Activity) {
-        startedActivities = (startedActivities - 1).coerceAtLeast(0)
-        if (startedActivities == 0 && !activity.isChangingConfigurations) {
-            isUnlocked = false
+    override fun onActivityResumed(activity: Activity) {
+        applySecureFlag(activity)
+        if (!requiresUnlock(activity)) {
+            activity.window.decorView.visibility = View.VISIBLE
         }
     }
 
-    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+    override fun onActivityStopped(activity: Activity) {
+        startedActivities = (startedActivities - 1).coerceAtLeast(0)
+        if (startedActivities == 0 && !activity.isChangingConfigurations && isUnlocked) {
+            val grace = gracePeriodMillis(activity)
+            if (grace == 0L) {
+                lock()
+            } else {
+                handler.postDelayed(lockRunnable, grace)
+            }
+        }
+    }
+
     override fun onActivityPaused(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
     override fun onActivityDestroyed(activity: Activity) {}

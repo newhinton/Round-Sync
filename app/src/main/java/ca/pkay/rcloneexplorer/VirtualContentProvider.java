@@ -62,6 +62,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem;
 import ca.pkay.rcloneexplorer.Services.RcdService;
 import ca.pkay.rcloneexplorer.util.FLog;
+import de.felixnuesse.extract.applock.AppLock;
 import io.github.x0b.safdav.provider.SingleRootProvider;
 import java9.util.concurrent.CompletableFuture;
 
@@ -227,6 +228,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public Cursor queryRecentDocuments(String rootId, String[] projection) throws FileNotFoundException {
+        ensureUnlocked();
         // TODO: Track recents (DB required)
         return super.queryRecentDocuments(rootId, projection);
     }
@@ -262,8 +264,8 @@ public class VirtualContentProvider extends SingleRootProvider {
         if (pretendLocal) {
             flags |= Root.FLAG_LOCAL_ONLY;
         }
-        if (!vcpEnabled) {
-            FLog.v(TAG, "queryRoots: VCP disabled");
+        if (!vcpEnabled || AppLock.isLocked(context)) {
+            FLog.v(TAG, "queryRoots: VCP disabled or app locked");
             return new MatrixCursor(DEFAULT_ROOT_PROJECTION);
         } else if (null != remotes) {
             FLog.v(TAG, "queryRoots: VCP ready");
@@ -320,6 +322,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public Cursor queryDocument(@NonNull String documentId, String[] projection) throws FileNotFoundException {
+        ensureUnlocked();
         if (rcdAvailable && rcdService != null) {
             rcdService.onNotifyUse();
         }
@@ -395,6 +398,7 @@ public class VirtualContentProvider extends SingleRootProvider {
      */
     @Override
     public Cursor querySearchDocuments(String rootId, String query, String[] projection) throws FileNotFoundException {
+        ensureUnlocked();
         MatrixCursor cursor = new MatrixCursor(null != projection ? projection : DEFAULT_DOCUMENT_PROJECTION);
         Map<String, FsStateNode> res = remoteState.search(query);
         for (Map.Entry<String, FsStateNode> result : res.entrySet()) {
@@ -405,6 +409,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
+        ensureUnlocked();
         FLog.v(TAG, "queryChildDocuments(): parent=%s", parentDocumentId);
         if (null != sortOrder && !sortOrder.equals("_display_name ASC")) {
             FLog.w(TAG, "Specified sort order not supported, using default");
@@ -606,6 +611,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String createDocument(String parentDocumentId, String mimeType, String displayName) throws FileNotFoundException {
+        ensureUnlocked();
         if (displayName.contains("/")) {
             char[] normalized = displayName.toCharArray();
             for (int i = 0, charArrayLength = normalized.length; i < charArrayLength; i++) {
@@ -667,6 +673,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String renameDocument(final String documentId, final String displayName) throws FileNotFoundException {
+        ensureUnlocked();
         FLog.v(TAG, "renameDocument: %s -> %s", documentId, displayName);
         if (isRemoteDocument(documentId)) {
             // todo: evaluate if this should be supported from the DocumentsProvider
@@ -769,6 +776,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public void deleteDocument(String rawDocumentId) throws FileNotFoundException {
+        ensureUnlocked();
         FLog.v(TAG, "deleteDocument: %s", rawDocumentId);
 
         // TODO: bug: remotes/remotes/... instead of remotes/...
@@ -822,6 +830,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String copyDocument(final String rootedSrcDocId, String rootedTargetParentDocId) throws FileNotFoundException {
+        ensureUnlocked();
         FLog.v(TAG, "copyDocument: %s -> %s", rootedSrcDocId, rootedTargetParentDocId);
         if (isRemoteDocument(rootedSrcDocId)) {
             FLog.e(TAG, "copyDocument: copying remotes not supported");
@@ -871,6 +880,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String moveDocument(final String rootedSrcDocId, String sourceParentDocumentId, final String rootedTargetDocParentId) throws FileNotFoundException {
+        ensureUnlocked();
         FLog.d(TAG, "moveDocument: %s -> %s", rootedSrcDocId, rootedTargetDocParentId);
         if (isRemoteDocument(rootedSrcDocId)) {
             FLog.e(TAG, "moveDocument: moving remotes not supported");
@@ -932,6 +942,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String getDocumentType(String documentId) throws FileNotFoundException {
+        ensureUnlocked();
         // TODO: NetworkOnMainThreadException in case of cache miss, e.g. when the directory
         //          not browsed previously
         ListItem item = getFileItem(getNoRootId(documentId));
@@ -1258,6 +1269,7 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal) throws FileNotFoundException {
+        ensureUnlocked();
         FLog.d(TAG, "openDocument: %s, mode=%s, package=%s", documentId, mode, getCallingPackage());
         // Bug in Android File Manager (gitlab.com/axet/android-file-manager)
         if (ROOT_DOC_ID.equals(documentId)) {
@@ -1361,6 +1373,17 @@ public class VirtualContentProvider extends SingleRootProvider {
             context.bindService(intent, connection, Context.BIND_AUTO_CREATE);
         }
         return true;
+    }
+
+    /**
+     * Refuse to serve documents while the app lock is active, so remotes cannot be browsed
+     * or opened from other apps without authenticating in Round Sync first.
+     */
+    private void ensureUnlocked() throws FileNotFoundException {
+        Context context = getContext();
+        if (context != null && AppLock.isLocked(context)) {
+            throw new FileNotFoundException("Round Sync is locked");
+        }
     }
 
     public static Uri getRootUri() {

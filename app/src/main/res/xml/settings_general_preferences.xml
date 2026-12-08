@@ -17,6 +17,16 @@
             app:key="@string/pref_key_app_lock"
             app:summary="@string/app_lock_summary"
             app:title="@string/app_lock_title" />
+
+        <ListPreference
+            app:defaultValue="90"
+            app:dependency="@string/pref_key_app_lock"
+            app:dialogTitle="@string/app_lock_grace_period_dialog_title"
+            app:entries="@array/app_lock_grace_period_entries"
+            app:entryValues="@array/app_lock_grace_period_values"
+            app:key="@string/pref_key_app_lock_grace_period"
+            app:title="@string/app_lock_grace_period_title"
+            app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/preference_category_header_thumbnails">

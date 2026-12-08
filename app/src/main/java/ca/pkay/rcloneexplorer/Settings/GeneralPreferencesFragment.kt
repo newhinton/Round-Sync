@@ -76,6 +76,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     AppLock.markUnlocked()
                     appLockPreference.isChecked = requestedState
+                    activity?.let { AppLock.applySecureFlag(it) }
                 }
             })
 
