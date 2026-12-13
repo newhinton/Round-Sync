@@ -18,6 +18,7 @@ class CacheManager private constructor(context: Context) {
     private val dbHelper = CacheDatabaseHelper(appContext)
     private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
     private val cacheRootDir: File get() = File(appContext.cacheDir, "cb")
+    private val previewCacheDir: File get() = File(appContext.cacheDir, "preview")
 
     data class CachedListing(
         val items: List<FileItem>,
@@ -51,6 +52,7 @@ class CacheManager private constructor(context: Context) {
         return null
     }
 
+    @Synchronized
     fun putCachedFile(
         remoteName: String,
         path: String,
@@ -93,7 +95,7 @@ class CacheManager private constructor(context: Context) {
     @Synchronized
     fun evictDataCacheIfNeeded() {
         val maxBytes = getMaxCacheBytes()
-        val files = collectDataCacheFiles()
+        val files = collectEvictableCacheFiles()
         var total = files.sumOf { it.length() }
         if (total <= maxBytes) return
 
@@ -566,10 +568,23 @@ class CacheManager private constructor(context: Context) {
         return root.walkTopDown().filter { it.isFile }.toList()
     }
 
+    private fun collectEvictableCacheFiles(): List<File> {
+        val files = ArrayList(collectDataCacheFiles())
+        val preview = previewCacheDir
+        if (preview.exists()) {
+            preview.walkTopDown().filter { it.isFile }.forEach { files.add(it) }
+        }
+        return files
+    }
+
     private fun pruneEmptyParents(dir: File?) {
         var cur = dir
-        val rootPath = cacheRootDir.absolutePath
-        while (cur != null && cur.absolutePath != rootPath) {
+        val stopPaths = setOf(
+            cacheRootDir.absolutePath,
+            previewCacheDir.absolutePath,
+            appContext.cacheDir.absolutePath
+        )
+        while (cur != null && cur.absolutePath !in stopPaths) {
             val children = cur.list()
             if (children != null && children.isEmpty()) {
                 cur.delete()

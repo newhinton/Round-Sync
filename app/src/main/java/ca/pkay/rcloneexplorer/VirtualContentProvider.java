@@ -138,13 +138,18 @@ public class VirtualContentProvider extends SingleRootProvider {
         }
     };
 
-    private synchronized boolean acquireRcd() {
+    private boolean isVcpEnabled() {
         Context context = getContext();
         if (null == context) {
             return false;
         }
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-        if (!preferences.getBoolean(context.getString(R.string.pref_key_enable_vcp), false)) {
+        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
+        return sharedPreferences.getBoolean(context.getString(R.string.pref_key_enable_vcp), false);
+    }
+
+    private synchronized boolean acquireRcd() {
+        Context context = getContext();
+        if (null == context || !isVcpEnabled()) {
             return false;
         }
         if (rcdAvailable && rcd.isAlive()) {
@@ -363,6 +368,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public Cursor queryDocument(@NonNull String documentId, String[] projection) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         if (!isSafeDocumentPath(documentId)) {
             throw new FileNotFoundException();
         }
@@ -440,15 +448,21 @@ public class VirtualContentProvider extends SingleRootProvider {
     @Override
     public Cursor querySearchDocuments(String rootId, String query, String[] projection) throws FileNotFoundException {
         MatrixCursor cursor = new MatrixCursor(null != projection ? projection : DEFAULT_DOCUMENT_PROJECTION);
+        if (!isVcpEnabled()) {
+            return cursor;
+        }
         Map<String, FsStateNode> res = remoteState.search(query);
         for (Map.Entry<String, FsStateNode> result : res.entrySet()) {
-            addFileItemRow(cursor, getRootedDocumentId(result.getKey()), result.getValue().item);
+            addFileItemRow(cursor, result.getKey(), result.getValue().item);
         }
         return cursor;
     }
 
     @Override
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         if (!isSafeDocumentPath(parentDocumentId)) {
             throw new FileNotFoundException();
         }
@@ -545,16 +559,21 @@ public class VirtualContentProvider extends SingleRootProvider {
         if (sortOrder.contains(",")) {
             sortOrder = sortOrder.substring(0, sortOrder.indexOf(","));
         }
-        String column = sortOrder.substring(0, sortOrder.lastIndexOf(" "));
+        sortOrder = sortOrder.trim();
+        int spaceIdx = sortOrder.lastIndexOf(" ");
+        if (spaceIdx <= 0) {
+            return comparator;
+        }
+        String column = sortOrder.substring(0, spaceIdx);
         int asc = sortOrder.endsWith(" ASC") ? -1 : 1;
 
         switch (column) {
             case COLUMN_DISPLAY_NAME:
                 return (a, b) -> a.name != null && b.name != null ? asc * a.name.compareTo(b.name) : 0;
             case COLUMN_LAST_MODIFIED:
-                return (a, b) -> a.lastModified > 0 && b.lastModified >= 0 ? (int) (asc * (a.lastModified - b.lastModified)) : 0;
+                return (a, b) -> a.lastModified > 0 && b.lastModified >= 0 ? asc * Long.compare(a.lastModified, b.lastModified) : 0;
             case COLUMN_SIZE:
-                return (a, b) -> a.size > 0 && b.size >= 0 ? (int) (asc * (a.size - b.size)) : 0;
+                return (a, b) -> a.size > 0 && b.size >= 0 ? asc * Long.compare(a.size, b.size) : 0;
         }
         return comparator;
     }
@@ -663,6 +682,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String createDocument(String parentDocumentId, String mimeType, String displayName) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         if (!isSafeDocumentPath(parentDocumentId) || !isSafeDisplayName(displayName)) {
             throw new FileNotFoundException();
         }
@@ -721,6 +743,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String renameDocument(final String documentId, final String displayName) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         FLog.v(TAG, "renameDocument: %s -> %s", documentId, displayName);
         if (!isSafeDocumentPath(documentId) || !isSafeDisplayName(displayName)) {
             throw new FileNotFoundException();
@@ -804,6 +829,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public void deleteDocument(String rawDocumentId) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         FLog.v(TAG, "deleteDocument: %s", rawDocumentId);
         if (!isSafeDocumentPath(rawDocumentId) || ROOT_DOC_ID.equals(rawDocumentId)) {
             throw new FileNotFoundException();
@@ -858,6 +886,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String copyDocument(final String rootedSrcDocId, String rootedTargetParentDocId) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         FLog.v(TAG, "copyDocument: %s -> %s", rootedSrcDocId, rootedTargetParentDocId);
         if (!isSafeDocumentPath(rootedSrcDocId) || !isSafeDocumentPath(rootedTargetParentDocId)
                 || ROOT_DOC_ID.equals(rootedSrcDocId) || ROOT_DOC_ID.equals(rootedTargetParentDocId)) {
@@ -912,6 +943,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public String moveDocument(final String rootedSrcDocId, String sourceParentDocumentId, final String rootedTargetDocParentId) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         FLog.d(TAG, "moveDocument: %s -> %s", rootedSrcDocId, rootedTargetDocParentId);
         if (!isSafeDocumentPath(rootedSrcDocId) || !isSafeDocumentPath(rootedTargetDocParentId)
                 || (sourceParentDocumentId != null && !isSafeDocumentPath(sourceParentDocumentId))
@@ -976,6 +1010,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public void removeDocument(String documentId, String parentDocumentId) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         deleteDocument(documentId);
     }
 
@@ -1251,10 +1288,16 @@ public class VirtualContentProvider extends SingleRootProvider {
             String dirPath = -1 != idx && ldx > idx ? documentId.substring(idx + 1, ldx) : "";
             String name = documentId.substring(ldx + 1);
             // retrieve parent content
+            if (!acquireRcd()) {
+                return null;
+            }
             ListItem[] items;
             try {
                 items = rcd.list(remote[0], dirPath);
             } catch (RcloneRcd.RcdOpException e) {
+                return null;
+            }
+            if (items == null) {
                 return null;
             }
             for (ListItem newItem : items) {
@@ -1329,6 +1372,9 @@ public class VirtualContentProvider extends SingleRootProvider {
 
     @Override
     public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal) throws FileNotFoundException {
+        if (!isVcpEnabled()) {
+            throw new FileNotFoundException("Virtual Content Provider is disabled");
+        }
         FLog.d(TAG, "openDocument: %s, mode=%s, package=%s", documentId, mode, getCallingPackage());
         // Bug in Android File Manager (gitlab.com/axet/android-file-manager)
         if (!isSafeDocumentPath(documentId) || ROOT_DOC_ID.equals(documentId)) {
@@ -1578,12 +1624,14 @@ public class VirtualContentProvider extends SingleRootProvider {
             String normalizedSearch = searchTerm.toLowerCase(Locale.ROOT).trim();
             Map<String, FsStateNode> results = new HashMap<>();
             for (Map.Entry<String, FsStateNode> entry : stickyMap.entrySet()) {
-                if (entry.getValue().item.name.contains(normalizedSearch)) {
+                if (entry.getValue().item != null && entry.getValue().item.name != null
+                        && entry.getValue().item.name.toLowerCase(Locale.ROOT).contains(normalizedSearch)) {
                     results.put(entry.getKey(), entry.getValue());
                 }
             }
             for (Map.Entry<String, ListItem> entry : fsCache.snapshot().entrySet()) {
-                if (entry.getValue().name.contains(normalizedSearch)) {
+                if (entry.getValue() != null && entry.getValue().name != null
+                        && entry.getValue().name.toLowerCase(Locale.ROOT).contains(normalizedSearch)) {
                     results.put(entry.getKey(), new FsStateNode(entry.getValue(), FsStateNode.CACHED));
                 }
             }

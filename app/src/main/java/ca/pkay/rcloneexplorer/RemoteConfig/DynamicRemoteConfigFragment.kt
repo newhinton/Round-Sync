@@ -53,6 +53,7 @@ class DynamicRemoteConfigFragment : Fragment() {
     class FormState : ViewModel() {
         var initialized = false
         val options = hashMapOf<String, String>()
+        val initialNonEmptyKeys = hashSetOf<String>()
     }
 
     companion object {
@@ -87,6 +88,7 @@ class DynamicRemoteConfigFragment : Fragment() {
     private var mShowAdvanced = false
     private var mIsEditTask = false
     private lateinit var mOptionMap: HashMap<String, String>
+    private lateinit var mInitialNonEmptyKeys: HashSet<String>
     private var mAuthTask: AsyncTask<Void?, Void?, Boolean>? = null
     private var mUseOauth = false
     private var mOptionFilter = ""
@@ -128,6 +130,7 @@ class DynamicRemoteConfigFragment : Fragment() {
             formState.initialized = true
         }
         mOptionMap = formState.options
+        mInitialNonEmptyKeys = formState.initialNonEmptyKeys
         mProvider = rclone!!.getProvider(mProviderTitle)
         if(mProvider == null) {
             Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")
@@ -139,6 +142,11 @@ class DynamicRemoteConfigFragment : Fragment() {
             mProvider?.options?.forEach { option ->
                 if (option.isPassword) {
                     mOptionMap.remove(option.name)
+                }
+            }
+            for ((k, v) in mOptionMap) {
+                if (k != "type" && k != RCLONE_CONFIG_NAME_KEY && v.isNotEmpty()) {
+                    mInitialNonEmptyKeys.add(k)
                 }
             }
         }
@@ -626,7 +634,7 @@ class DynamicRemoteConfigFragment : Fragment() {
             } else {
                 value
             }
-            if (cleanedValue.isNotEmpty()) {
+            if (cleanedValue.isNotEmpty() || (mIsEditTask && mInitialNonEmptyKeys.contains(key))) {
                 options.add(key)
                 options.add(cleanedValue)
             }

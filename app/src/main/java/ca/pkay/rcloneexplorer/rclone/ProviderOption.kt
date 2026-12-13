@@ -32,7 +32,7 @@ class ProviderOption {
 
                 item.name = data.optString("Name")
                 item.help = data.optString("Help")
-                item.provider = data.optString("Type")
+                item.provider = data.optString("Provider")
                 item.default = data.optString("Default")
                 //item.value = data.get("Value")
                 item.shortOpt = data.optString("ShortOpt")
