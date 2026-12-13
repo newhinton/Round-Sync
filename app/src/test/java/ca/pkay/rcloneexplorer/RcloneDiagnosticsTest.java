@@ -15,4 +15,12 @@ public class RcloneDiagnosticsTest {
         assertFalse(RcloneDiagnostics.isCancellation(1));
         assertFalse(RcloneDiagnostics.isCancellation(0));
     }
+
+    @Test public void acceptsOnlyCompletedSmbListingsAfterTemporaryFailure() {
+        assertTrue(RcloneDiagnostics.hasCompletedSmbListing(5, true, true));
+        assertFalse(RcloneDiagnostics.hasCompletedSmbListing(5, true, false));
+        assertFalse(RcloneDiagnostics.hasCompletedSmbListing(5, false, true));
+        assertFalse(RcloneDiagnostics.hasCompletedSmbListing(1, true, true));
+        assertFalse(RcloneDiagnostics.hasCompletedSmbListing(143, true, true));
+    }
 }

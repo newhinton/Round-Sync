@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.workmanager
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import ca.pkay.rcloneexplorer.BroadcastReceivers.SyncRestartAction
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Log2File
@@ -469,6 +471,16 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         showFailNotification(notificationId, content)
     }
 
+    private fun retryAction(): PendingIntent? {
+        val type = inputData.getString(EPHEMERAL_TYPE)
+        // These operations consume temporary inputs or can partially change source paths.
+        if (type != Type.UPLOAD.name && type != Type.DOWNLOAD.name) return null
+        if (inputData.getString(BATCH_MANIFEST) != null || inputData.getBoolean(DELETE_STAGED_UPLOAD, false)) {
+            return null
+        }
+        return SyncRestartAction.pendingIntent(mContext, id, inputData)
+    }
+
     private fun showCancelledNotification(notificationId: Int) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_failed_cancelled))
         // The title inside the notification is the type-specific serviceCancelled string
@@ -478,7 +490,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             mTitle,
             mTitle,
             notificationId,
-            0
+            retryAction()
         )
     }
 
@@ -536,7 +548,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             mTitle,
             text,
             notificationId,
-           0
+            retryAction()
         )
     }
 

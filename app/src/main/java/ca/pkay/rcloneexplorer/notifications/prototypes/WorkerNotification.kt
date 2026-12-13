@@ -3,12 +3,10 @@ package ca.pkay.rcloneexplorer.notifications.prototypes
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.WorkManager
-import ca.pkay.rcloneexplorer.BroadcastReceivers.SyncRestartAction
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.notifications.GenericSyncNotification
@@ -16,7 +14,6 @@ import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
-import ca.pkay.rcloneexplorer.workmanager.SyncWorker.Companion.EXTRA_TASK_ID
 import de.schuelken.cloudbridge.extensions.tag
 import de.schuelken.cloudbridge.notifications.DiscardChannels
 import java.util.UUID
@@ -103,14 +100,8 @@ abstract class WorkerNotification(var mContext: Context) {
             title: String,
             content: String,
             notificationId: Int,
-            taskid: Long
+            retryAction: PendingIntent?
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i,
-                GenericSyncNotification.getFlags()
-        )
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
                 .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
                 .setContentTitle(serviceFailed)
@@ -120,11 +111,9 @@ abstract class WorkerNotification(var mContext: Context) {
                 )
                 .setGroup(OPERATION_FAILED_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(
-                        R.drawable.ic_refresh,
-                        mContext.getString(R.string.retry_failed_sync),
-                        retryPendingIntent
-                )
+        if (retryAction != null) {
+            builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 
@@ -132,14 +121,8 @@ abstract class WorkerNotification(var mContext: Context) {
             title: String,
             content: String,
             notificationId: Int,
-            taskid: Long
+            retryAction: PendingIntent?
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i,
-                GenericSyncNotification.getFlags()
-        )
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
                 .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
                 .setContentTitle(serviceCancelled)
@@ -149,11 +132,9 @@ abstract class WorkerNotification(var mContext: Context) {
                 )
                 .setGroup(OPERATION_FAILED_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(
-                        R.drawable.ic_refresh,
-                        mContext.getString(R.string.retry_failed_sync),
-                        retryPendingIntent
-                )
+        if (retryAction != null) {
+            builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 

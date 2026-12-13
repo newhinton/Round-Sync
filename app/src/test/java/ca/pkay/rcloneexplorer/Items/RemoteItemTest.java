@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.Items;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -47,6 +48,15 @@ public class RemoteItemTest {
         assertEquals(RemoteItem.GOOGLE_DRIVE, new RemoteItem("g", "drive").getType());
         assertEquals(RemoteItem.S3, new RemoteItem("s", "s3").getType());
         assertEquals(RemoteItem.SFTP, new RemoteItem("ssh", "sftp").getType());
+    }
+
+    @Test
+    public void onlyDirectSmbRemotesCanOpenServerShares() {
+        assertTrue(new RemoteItem("server", "smb").isDirectSmb());
+        assertFalse(new RemoteItem("alias", "smb").setIsAlias(true).isDirectSmb());
+        assertFalse(new RemoteItem("crypt", "smb").setIsCrypt(true).isDirectSmb());
+        assertFalse(new RemoteItem("cache", "smb").setIsCache(true).isDirectSmb());
+        assertFalse(new RemoteItem("ssh", "sftp").isDirectSmb());
     }
 
     @Test

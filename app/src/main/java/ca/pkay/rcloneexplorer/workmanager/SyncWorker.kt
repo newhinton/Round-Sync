@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.workmanager
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import ca.pkay.rcloneexplorer.BroadcastReceivers.SyncRestartAction
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
@@ -368,12 +370,17 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         showFailNotification(notificationId, content)
     }
 
+    private fun retryAction(): PendingIntent? {
+        if (mTask.id == -1L) return null
+        return SyncRestartAction.pendingIntent(mContext, id, inputData)
+    }
+
     private fun showCancelledNotification(notificationId: Int) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_failed_cancelled))
         mNotificationManager.showCancelledNotificationOrReport(
             mTitle,
             notificationId,
-            mTask.id
+            retryAction()
         )
     }
 
@@ -445,7 +452,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             mTitle,
             text,
             notificationId,
-            mTask.id
+            retryAction()
         )
     }
 

@@ -506,15 +506,11 @@ public class Rclone {
             }
 
             process.waitFor();
-            // For local/alias remotes, exit(6) is not a fatal error.
-            if (process.exitValue() != 0 && (process.exitValue() != 6 || !remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS))) {
-                logErrorOutput(process);
+            String outputStr = output.toString();
+            if (!acceptDirectoryListing(remote, process, outputStr.startsWith("["), outputStr.endsWith("]"))) {
                 return null;
             }
 
-            if (process.exitValue() == 0) logErrorOutput(process);
-            else diagnostics.remove(process); // Accepted local exit status.
-            String outputStr = output.toString();
             results = new JSONArray(outputStr);
             if (remote.isRemoteType(RemoteItem.INTERNXT)) {
                 ca.pkay.rcloneexplorer.notifications.AppErrorNotificationManager
@@ -604,10 +600,14 @@ public class Rclone {
             int itemsFound = 0;
             long bytesFound = 0L;
             long lastProgressMs = 0L;
+            String firstLine = null;
+            String lastLine = null;
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     String trimmed = line.trim();
+                    if (firstLine == null) firstLine = trimmed;
+                    lastLine = trimmed;
                     if (trimmed.startsWith("{")) {
                         String jsonText = trimmed.endsWith(",")
                                 ? trimmed.substring(0, trimmed.length() - 1)
@@ -638,16 +638,8 @@ public class Rclone {
                 discardDiagnostics(process);
                 return fileItemList;
             }
-            if (process.exitValue() != 0 && (process.exitValue() != 6 || !remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS))) {
-                logErrorOutput(process);
-                return null;
-            }
-            if (process.exitValue() == 0) {
-                logErrorOutput(process);
-            } else {
-                discardDiagnostics(process);
-            }
-            return fileItemList;
+            return acceptDirectoryListing(remote, process, "[".equals(firstLine), "]".equals(lastLine))
+                    ? fileItemList : null;
         } catch (InterruptedException e) {
             if (process != null) process.destroy();
             Thread.currentThread().interrupt();
@@ -665,6 +657,17 @@ public class Rclone {
                 processOut.set(null);
             }
         }
+    }
+
+    private boolean acceptDirectoryListing(RemoteItem remote, Process process, boolean openedArray, boolean closedArray) {
+        int exit = process.exitValue();
+        if (exit == 6 && remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS)) {
+            discardDiagnostics(process);
+            return true;
+        }
+        logErrorOutput(process);
+        return exit == 0 || (remote.isSmb()
+                && RcloneDiagnostics.hasCompletedSmbListing(exit, openedArray, closedArray));
     }
 
     private String buildRemoteAndPath(RemoteItem remote, String path, boolean startAtRoot) {

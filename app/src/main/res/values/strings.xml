@@ -79,6 +79,10 @@
     <string name="file_renamed_success">File Renamed</string>
     <string name="make_directory_success">New folder created</string>
     <string name="error_getting_dir_content">Error retrieving directory contents</string>
+    <string name="smb_open_share">Open SMB share</string>
+    <string name="smb_share_name">Share name</string>
+    <string name="smb_invalid_share_name">Enter a share name without a path</string>
+    <string name="smb_list_shares_failed">Could not list SMB shares. If you know the share name, open it directly.</string>
     <string name="error_getting_remotes">Failed to retrieve remotes</string>
     <string name="error_mkdir">Error creating directory</string>
     <string name="error_moving_file">File move error</string>

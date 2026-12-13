@@ -25,7 +25,7 @@ class EphemeralTaskManager(private var mContext: Context) {
 
     companion object {
 
-        private const val EPHEMERAL_WORK_TAG = "ephemeral_work"
+        internal const val EPHEMERAL_WORK_TAG = "ephemeral_work"
         private const val TRANSFER_BATCH_TAG = "transfer_batch"
         private val batchSweepScheduled = AtomicBoolean()
 

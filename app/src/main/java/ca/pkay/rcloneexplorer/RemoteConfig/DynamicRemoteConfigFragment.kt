@@ -151,6 +151,7 @@ class DynamicRemoteConfigFragment : Fragment() {
             "drive",
             "google photos",
             "onedrive",
+            "kdrive",
             "internxt"  // Internxt uses interactive multi-step auth with optional 2FA
             -> true
             else -> false

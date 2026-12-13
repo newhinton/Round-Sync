@@ -130,6 +130,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private static final String TAG = "FileExplorerFragment";
     private static final String ARG_REMOTE = "remote_param";
     private static final String ARG_INITIAL_PATH = "initial_path_param";
+    private static final String OPEN_SMB_SHARE_DIALOG = "open SMB share";
     private static final String SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order";
     private static final int FILE_PICKER_UPLOAD_RESULT = 186;
     private static final int FILE_PICKER_DOWNLOAD_RESULT = 204;
@@ -273,7 +274,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             if (initialPath != null && !initialPath.isEmpty()) {
                 path = initialPath;
                 directoryObject.setPath(path);
-                buildStackFromPath(remoteName, path);
+                buildStackFromPath(path);
             } else {
                 path = "//" + remoteName;
                 directoryObject.setPath(path);
@@ -291,7 +292,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 directoryObject.setContent(savedContent);
             }
 
-            buildStackFromPath(remoteName, path);
+            buildStackFromPath(path);
             renameItem = savedInstanceState.getParcelable(SAVED_RENAME_ITEM);
         }
 
@@ -536,13 +537,20 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         ((FragmentActivity) context).setTitle(title);
     }
 
-    private void buildStackFromPath(String remote, String path) {
-        String root = "//" + remote;
+    private void buildStackFromPath(String path) {
+        String root = "//" + remoteName;
         if (root.equals(path)) {
             return;
         }
         pathStack.clear();
-        pathStack.push(root);
+        String initialPath = requireArguments().getString(ARG_INITIAL_PATH);
+        boolean openedAtSmbShare = remote.isDirectSmb() && initialPath != null
+                && !initialPath.contains("/")
+                && (path.equals(initialPath) || path.startsWith(initialPath + "/"));
+        // The activity's fragment stack already holds the previous screen for a direct share entry.
+        if (!openedAtSmbShare) {
+            pathStack.push(root);
+        }
 
         int index = 0;
 
@@ -655,8 +663,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (!remote.hasLinkSupport() || Boolean.FALSE.equals(cachedLinkSupport)) {
             menu.findItem(R.id.action_link).setVisible(false);
         }
-        if (!remote.isRemoteType(RemoteItem.SFTP)) {
-            menu.findItem(R.id.action_go_to).setVisible(false);
+        menuGoTo.setVisible(remote.isRemoteType(RemoteItem.SFTP) || remote.isDirectSmb());
+        if (remote.isDirectSmb()) {
+            menuGoTo.setTitle(R.string.smb_open_share);
         }
         if (!remote.hasSyncSupport()) {
             menu.findItem(R.id.action_sync).setVisible(false);
@@ -684,7 +693,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (remote.hasTrashCan()) {
             menuEmptyTrash.setVisible(setVisible);
         }
-        if (remote.isRemoteType(RemoteItem.SFTP)) {
+        if (remote.isRemoteType(RemoteItem.SFTP) || remote.isDirectSmb()) {
             menuGoTo.setVisible(setVisible);
         }
     }
@@ -713,7 +722,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 showSyncDialog(remote, directoryObject.getCurrentPath());
                 return true;
             case R.id.action_go_to:
-                showSFTPgoToDialog();
+                if (remote.isDirectSmb()) {
+                    showOpenSmbShareDialog();
+                } else {
+                    showSFTPgoToDialog();
+                }
                 return true;
             case android.R.id.home:
                 if (isInMoveMode) {
@@ -774,6 +787,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.ok, (dialog, which) -> new EmptyTrashTask().execute())
                 .show();
+    }
+
+    private void showOpenSmbShareDialog() {
+        new InputDialog()
+                .setTitle(R.string.smb_open_share)
+                .setHint(R.string.smb_share_name)
+                .setPositiveButton(R.string.okay_confirmation)
+                .setNegativeButton(R.string.cancel)
+                .setTag(OPEN_SMB_SHARE_DIALOG)
+                .show(getChildFragmentManager(), OPEN_SMB_SHARE_DIALOG);
     }
 
     private void showSFTPgoToDialog() {
@@ -1292,7 +1315,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 recyclerViewAdapter.clear();
                 fetchDirectoryTask = new FetchDirectoryContent(true).execute();
             }
-            buildStackFromPath(remoteName, moveStartPath);
+            buildStackFromPath(moveStartPath);
             breadcrumbView.clearCrumbs();
             if (!moveStartPath.equals("//" + remoteName)) {
                 breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
@@ -1429,8 +1452,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (fetchDirectoryTask != null) {
             fetchDirectoryTask.cancel(true);
         }
-        breadcrumbView.clearCrumbs();
-        breadcrumbView.setVisibility(View.GONE);
+        if (breadcrumbView != null) {
+            breadcrumbView.hideFor(this);
+        }
         searchBar.setVisibility(View.GONE);
         ((FragmentActivity) context).setTitle(originalToolbarTitle);
         showNavDrawerButtonInToolbar();
@@ -1519,7 +1543,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         boolean wasDeepSearch = isSearchMode && searchScope != SearchScope.FOLDER;
         directoryPosition.put(directoryObject.getCurrentPath(), position);
         if (wasDeepSearch) {
-            buildStackFromPath(remoteName, fileItem.getPath());
+            buildStackFromPath(fileItem.getPath());
             breadcrumbView.clearCrumbs();
             breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             breadcrumbView.buildBreadCrumbsFromPath(fileItem.getPath());
@@ -1918,6 +1942,22 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onPositive(String tag, String input) {
         switch (tag) {
+            case OPEN_SMB_SHARE_DIALOG:
+                String share = input.trim();
+                if (share.isEmpty() || share.equals(".") || share.equals("..")
+                        || share.contains("/") || share.contains("\\")) {
+                    Toast.makeText(context, R.string.smb_invalid_share_name, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (getActivity() instanceof MainActivity) {
+                    Fragment dialog = getChildFragmentManager().findFragmentByTag(OPEN_SMB_SHARE_DIALOG);
+                    if (dialog instanceof InputDialog) {
+                        // Remove the dialog before the parent explorer enters the back stack.
+                        ((InputDialog) dialog).dismissNow();
+                    }
+                    ((MainActivity) getActivity()).openRemoteAtPath(remote, share);
+                }
+                break;
             case "new dir":
                 if (input.trim().length() == 0) {
                     return;
@@ -2059,6 +2099,14 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             }
             if (fileItems == null) {
                 if (silentFetch) {
+                    return;
+                }
+                View view = getView();
+                if (view != null && remote.isDirectSmb()
+                        && directoryObject.getCurrentPath().equals("//" + remoteName)) {
+                    Snackbar.make(view, R.string.smb_list_shares_failed, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.smb_open_share, v -> showOpenSmbShareDialog())
+                            .show();
                     return;
                 }
                 // UI-021: keep the currently-displayed content rather than blanking the list on a

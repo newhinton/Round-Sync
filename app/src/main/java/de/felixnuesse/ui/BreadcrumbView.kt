@@ -44,6 +44,13 @@ class BreadcrumbView : HorizontalScrollView {
         onClickListener = listener
     }
 
+    fun hideFor(listener: OnClickListener) {
+        if (onClickListener !== listener) return
+        onClickListener = null
+        clearCrumbs()
+        visibility = GONE
+    }
+
     fun buildBreadCrumbsFromPath(path: String) {
         var index = 0
         while (path.indexOf("/", index).also { index = it } > 0) {

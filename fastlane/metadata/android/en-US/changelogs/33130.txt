@@ -1,0 +1,1 @@
+Added Infomaniak kDrive support with rclone 1.76.1 and retained CloudBridge's Internxt sign-in improvements. Fixed Retry in notifications for syncs and individual uploads and downloads with reusable sources. SMB shares can now be opened directly when server browsing fails.
