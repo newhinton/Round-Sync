@@ -52,12 +52,11 @@ class BreadcrumbView : HorizontalScrollView {
     }
 
     fun buildBreadCrumbsFromPath(path: String) {
-        var index = 0
+        var index = if (path.startsWith("/")) 1 else 0
         while (path.indexOf("/", index).also { index = it } > 0) {
             val fullPath = path.substring(0, index)
-            var displayPath: String
             val i = fullPath.lastIndexOf("/")
-            displayPath = if (i > 0) {
+            val displayPath = if (i >= 0 && i + 1 < fullPath.length) {
                 fullPath.substring(i + 1)
             } else {
                 fullPath
@@ -66,7 +65,7 @@ class BreadcrumbView : HorizontalScrollView {
             index++
         }
         val i = path.lastIndexOf("/")
-        if (i > 0) {
+        if (i >= 0 && i + 1 < path.length) {
             val displayName = path.substring(i + 1)
             addCrumb(displayName, path)
         } else {

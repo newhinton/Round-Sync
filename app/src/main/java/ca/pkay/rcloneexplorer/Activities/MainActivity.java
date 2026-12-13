@@ -26,7 +26,6 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.splashscreen.SplashScreen;
@@ -60,6 +59,8 @@ import ca.pkay.rcloneexplorer.AppShortcutsHelper;
 import ca.pkay.rcloneexplorer.BuildConfig;
 import ca.pkay.rcloneexplorer.Database.json.Importer;
 import ca.pkay.rcloneexplorer.workmanager.SessionGuardianScheduler;
+import ca.pkay.rcloneexplorer.workmanager.SyncManager;
+import ca.pkay.rcloneexplorer.workmanager.SyncWorker;
 import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup;
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs;
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog;
@@ -99,6 +100,9 @@ public class MainActivity extends AppCompatActivity
     public static final String MAIN_ACTIVITY_START_REAUTH = "MAIN_ACTIVITY_START_REAUTH";
     public static final String EXTRA_INTERNAL_ACTION_TOKEN = "cb_internal_action_token";
     public static final String INTERNAL_ACTION_TOKEN = UUID.randomUUID().toString();
+    public static final String EXTRA_TASK_SHORTCUT_TOKEN = "cb_task_shortcut_token";
+    private static final String SHORTCUT_TOKEN_PREFS = "cb_shortcut_tokens";
+    private static final String PREF_KEY_TASK_SHORTCUT_TOKEN = "cb_task_shortcut_token_v1";
     private static final int READ_REQUEST_CODE = 42; // code when opening rclone config file
     private static final int REQUEST_PERMISSION_CODE = 62; // code when requesting permissions
     private static final int REQUEST_PERMISSION_CODE_POST_NOTIFICATIONS = 63;
@@ -155,8 +159,17 @@ public class MainActivity extends AppCompatActivity
         String lastVersionName = sharedPreferences.getString(getString(R.string.pref_key_version_name), "");
         int currentVersionCode = BuildConfig.VERSION_CODE / 10; // drop ABI flag digit
         String currentVersionName = BuildConfig.VERSION_NAME;
+        boolean isVersionUpgrade = lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName);
 
-        if (lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName)) {
+        if (rclone.isConfigEncrypted()) {
+            if (isVersionUpgrade) {
+                SharedPreferences.Editor editor = sharedPreferences.edit();
+                editor.putInt(getString(R.string.pref_key_version_code), currentVersionCode);
+                editor.putString(getString(R.string.pref_key_version_name), currentVersionName);
+                editor.apply();
+            }
+            askForConfigPassword();
+        } else if (isVersionUpgrade) {
             if (lastVersionCode == 9) {
                 AppShortcutsHelper.removeAllAppShortcuts(this);
                 AppShortcutsHelper.populateAppShortcuts(this, rclone.getRemotes());
@@ -168,8 +181,6 @@ public class MainActivity extends AppCompatActivity
             editor.putInt(getString(R.string.pref_key_version_code), currentVersionCode);
             editor.putString(getString(R.string.pref_key_version_name), currentVersionName);
             editor.apply();
-        } else if (rclone.isConfigEncrypted()) {
-            askForConfigPassword();
         } else if (savedInstanceState != null) {
             if (!restoreVisibleDestination()) {
                 startRemotesFragment();
@@ -188,7 +199,9 @@ public class MainActivity extends AppCompatActivity
             startRemotesFragment();
         }
 
-        handleIntentAction(intent);
+        if (savedInstanceState == null && !rclone.isConfigEncrypted()) {
+            handleIntentAction(intent);
+        }
 
         pinRemotesToDrawer();
         updatePermissionFragmentVisibility();
@@ -226,7 +239,44 @@ public class MainActivity extends AppCompatActivity
             startConfigExportFlow();
         } else if (MAIN_ACTIVITY_START_REAUTH.equals(action) && hasInternalToken) {
             handleReauthIntent(intent);
+        } else if (SyncWorker.TASK_SYNC_ACTION.equals(action)) {
+            handleTaskShortcutIntent(intent);
         }
+    }
+
+    @NonNull
+    public static String getOrCreateTaskShortcutToken(@NonNull Context context) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(SHORTCUT_TOKEN_PREFS, Context.MODE_PRIVATE);
+        String token = prefs.getString(PREF_KEY_TASK_SHORTCUT_TOKEN, null);
+        if (token == null || token.isEmpty()) {
+            token = UUID.randomUUID().toString();
+            prefs.edit().putString(PREF_KEY_TASK_SHORTCUT_TOKEN, token).apply();
+        }
+        return token;
+    }
+
+    private void handleTaskShortcutIntent(@NonNull Intent intent) {
+        String providedToken = intent.getStringExtra(EXTRA_TASK_SHORTCUT_TOKEN);
+        SharedPreferences prefs = getApplicationContext()
+                .getSharedPreferences(SHORTCUT_TOKEN_PREFS, Context.MODE_PRIVATE);
+        String expectedToken = prefs.getString(PREF_KEY_TASK_SHORTCUT_TOKEN, null);
+        if (expectedToken == null || expectedToken.isEmpty() || !expectedToken.equals(providedToken)) {
+            FLog.w(TAG, "Rejected unauthorized task shortcut intent");
+            return;
+        }
+        if (intent.hasExtra(SyncWorker.EXTRA_TASK_ID)) {
+            long taskId = intent.getLongExtra(SyncWorker.EXTRA_TASK_ID, -1L);
+            if (taskId >= 0) {
+                new SyncManager(getApplicationContext()).queue(taskId);
+                Toast.makeText(this, getString(R.string.shortcut_start_service), Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, getString(R.string.shortcut_missing_id), Toast.LENGTH_SHORT).show();
+            }
+        } else {
+            Toast.makeText(this, getString(R.string.shortcut_missing_id), Toast.LENGTH_SHORT).show();
+        }
+        setIntent(new Intent());
     }
 
     /**
@@ -258,7 +308,9 @@ public class MainActivity extends AppCompatActivity
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleIntentAction(intent);
+        if (!rclone.isConfigEncrypted()) {
+            handleIntentAction(intent);
+        }
     }
 
     @Override
@@ -586,7 +638,7 @@ public class MainActivity extends AppCompatActivity
     }
 
     public void askUseExternalConfig(final Uri uri) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this, R.style.RoundedCornersDialog);
         builder.setTitle(R.string.config_use_external_question);
         builder.setMessage(context.getString(R.string.config_import_external_explain, uri.toString()));
         builder.setPositiveButton(R.string.continue_statement, (dialogInterface, i) -> {
@@ -628,14 +680,21 @@ public class MainActivity extends AppCompatActivity
     }
 
     public void exportConfigFile() {
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("text/*");
-        SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd_HHmmss");
-        String localTime = date.format(Calendar.getInstance().getTime());
+        new MaterialAlertDialogBuilder(this, R.style.RoundedCornersDialog)
+                .setTitle("Unencrypted backup warning")
+                .setMessage("The exported backup ZIP is unencrypted and contains your cloud credentials and authentication tokens in plaintext. Store it securely and delete it when no longer needed.")
+                .setPositiveButton(R.string.continue_statement, (dialog, which) -> {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("text/*");
+                    SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd_HHmmss");
+                    String localTime = date.format(Calendar.getInstance().getTime());
 
-        intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.app_name)+"-backup-"+localTime+".zip");
-        tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE);
+                    intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.app_name)+"-backup-"+localTime+".zip");
+                    tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE);
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     public void requestPermissions() {
@@ -731,6 +790,7 @@ public class MainActivity extends AppCompatActivity
         private final int FAILURE_ZIP_MISSING_CONF = 6;
 
         private int statusCode = FAILURE_UNSPECIFIED;
+        private boolean preferencesRestoredFromZip = false;
         private LoadingDialog loadingDialog;
 
 
@@ -799,6 +859,7 @@ public class MainActivity extends AppCompatActivity
                 try {
                     Importer.importJson(databaseJson, context);
                     SharedPreferencesBackup.importJson(preferencesJson, context);
+                    preferencesRestoredFromZip = true;
                 } catch (Exception e) {
                     if (hadConfig) {
                         if (!previousConfig.renameTo(config)) {
@@ -857,12 +918,14 @@ public class MainActivity extends AppCompatActivity
                 RemoteConfigHelper.enableSaf(context);
             }
 
-            SharedPreferences.Editor editor = sharedPreferences.edit();
-            editor.remove(getString(R.string.shared_preferences_pinned_remotes));
-            editor.remove(getString(R.string.shared_preferences_drawer_pinned_remotes));
-            editor.remove(getString(R.string.shared_preferences_hidden_remotes));
-            editor.remove(getString(R.string.pref_key_accessible_storage_locations));
-            editor.apply();
+            if (!preferencesRestoredFromZip) {
+                SharedPreferences.Editor editor = sharedPreferences.edit();
+                editor.remove(getString(R.string.shared_preferences_pinned_remotes));
+                editor.remove(getString(R.string.shared_preferences_drawer_pinned_remotes));
+                editor.remove(getString(R.string.shared_preferences_hidden_remotes));
+                editor.remove(getString(R.string.pref_key_accessible_storage_locations));
+                editor.apply();
+            }
 
             if (rclone.isConfigEncrypted()) {
                 pinRemotesToDrawer(); // this will clear any previous pinned remotes
@@ -943,8 +1006,8 @@ public class MainActivity extends AppCompatActivity
                 return null;
             }
             SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-            Set<String> generated = pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), new HashSet<>());
-            Set<String> renamed = pref.getStringSet(getString(R.string.pref_key_renamed_remotes), new HashSet<>());
+            Set<String> generated = new HashSet<>(pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), new HashSet<>()));
+            Set<String> renamed = new HashSet<>(pref.getStringSet(getString(R.string.pref_key_renamed_remotes), new HashSet<>()));
             SharedPreferences.Editor editor = pref.edit();
             for(String remote : generated) {
                 rclone.deleteRemote(remote);
@@ -1038,9 +1101,9 @@ public class MainActivity extends AppCompatActivity
                 FLog.e(TAG, "addLocalRemote: process error", e);
                 return;
             }
-            Set<String> renamedRemotes = pref.getStringSet(getString(R.string.pref_key_renamed_remotes), new HashSet<>());
-            Set<String> pinnedRemotes = pref.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>());
-            Set<String> generatedRemotes = pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), new HashSet<>());
+            Set<String> renamedRemotes = new HashSet<>(pref.getStringSet(getString(R.string.pref_key_renamed_remotes), new HashSet<>()));
+            Set<String> pinnedRemotes = new HashSet<>(pref.getStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>()));
+            Set<String> generatedRemotes = new HashSet<>(pref.getStringSet(getString(R.string.pref_key_local_alias_remotes), new HashSet<>()));
             renamedRemotes.add(id);
             pinnedRemotes.add(id);
             generatedRemotes.add(id);
@@ -1096,6 +1159,8 @@ public class MainActivity extends AppCompatActivity
                 findViewById(R.id.locked_config).setVisibility(View.GONE);
                 AppShortcutsHelper.removeAllAppShortcuts(context);
                 AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
+                pinRemotesToDrawer();
+                startRemotesFragment();
             }
         }
     }

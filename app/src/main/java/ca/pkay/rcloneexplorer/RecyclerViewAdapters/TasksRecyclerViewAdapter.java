@@ -26,10 +26,12 @@ import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.util.ArrayList;
 import java.util.List;
 
-import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity;
+import ca.pkay.rcloneexplorer.Activities.MainActivity;
 import ca.pkay.rcloneexplorer.Activities.TaskActivity;
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
@@ -102,6 +104,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
         switch (direction){
             case SyncDirectionObject.COPY_LOCAL_TO_REMOTE:
             case SyncDirectionObject.COPY_REMOTE_TO_LOCAL:
+            case SyncDirectionObject.COPY_REMOTE_TO_REMOTE:
                 holder.taskSyncDirection.setText(view.getResources().getString(R.string.copy));
                 break;
             case SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL:
@@ -179,9 +182,15 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
                     copyTask(task);
                     break;
                 case R.id.action_delete_task:
-                    new DatabaseHandler(context).deleteTask(task.getId());
-                    notifyDataSetChanged();
-                    removeItem(task);
+                    new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+                            .setTitle(R.string.delete)
+                            .setMessage(context.getString(R.string.name_will_be_deleted, task.getTitle()))
+                            .setPositiveButton(R.string.delete, (dialog, which) -> {
+                                new DatabaseHandler(context).deleteTask(task.getId());
+                                removeItem(task);
+                            })
+                            .setNegativeButton(R.string.cancel, null)
+                            .show();
                     break;
                 case R.id.action_copy_id_task:
                     String id = String.valueOf(task.getId());
@@ -235,10 +244,11 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
     }
 
     private static void createShortcut(Context c, Task task) {
-        Intent intent = new Intent(TASK_SYNC_ACTION, Uri.EMPTY, c, ShortcutServiceActivity.class);
+        Intent intent = new Intent(TASK_SYNC_ACTION, Uri.EMPTY, c, MainActivity.class);
         intent.setAction(TASK_SYNC_ACTION);
-        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         intent.putExtra(EXTRA_TASK_ID, task.getId());
+        intent.putExtra(MainActivity.EXTRA_TASK_SHORTCUT_TOKEN, MainActivity.getOrCreateTaskShortcutToken(c));
 
         String id = String.valueOf(task.getTitle()+task.getLocalPath()+task.getRemotePath()+task.getDirection());
         ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(c, id)

@@ -103,6 +103,8 @@ class TriggerActivity : AppCompatActivity() {
                 }
                 mTrigger = notNullTrigger!!
                 setTitle(R.string.pixel_edit_trigger_title)
+            } else {
+                mTrigger = Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
             }
         } else {
             mTrigger = Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)

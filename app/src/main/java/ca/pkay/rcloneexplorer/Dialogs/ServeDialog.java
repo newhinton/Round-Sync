@@ -167,9 +167,6 @@ public class ServeDialog extends DialogFragment {
         if (!user.getText().toString().trim().isEmpty()) {
             outState.putString("user", user.getText().toString());
         }
-        if (!password.getText().toString().trim().isEmpty()) {
-            outState.putString("password", password.getText().toString());
-        }
     }
 
     @Override
@@ -184,11 +181,6 @@ public class ServeDialog extends DialogFragment {
         String savedUser = savedInstanceState.getString("user");
         if (savedUser != null) {
             user.setText(savedUser);
-        }
-
-        String savedPassword = savedInstanceState.getString("password");
-        if (savedPassword != null) {
-            password.setText(savedPassword);
         }
 
         int savedProtocol = savedInstanceState.getInt("protocol", -1);
