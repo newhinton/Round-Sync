@@ -7,10 +7,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.preference.PreferenceManager
 import androidx.work.WorkManager
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
-import ca.pkay.rcloneexplorer.workmanager.SyncWorker
 import java.util.UUID
 
 class SyncServiceNotifications(var mContext: Context) {
@@ -84,6 +84,7 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setDeleteIntent(deleteIntent)
         if (retryAction != null) {
             builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
@@ -127,6 +128,7 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setDeleteIntent(deleteIntent)
         if (retryAction != null) {
             builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
@@ -168,6 +170,7 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_SUCCESS_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setDeleteIntent(deleteIntent)
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
@@ -206,7 +209,7 @@ class SyncServiceNotifications(var mContext: Context) {
             R.drawable.ic_twotone_rounded_cloud_sync_24,
             bigTextArray,
             percent,
-            SyncWorker::class.java,
+            MainActivity::class.java,
             null,
             CHANNEL_ID
         )

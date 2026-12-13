@@ -383,6 +383,7 @@
                                 android:minHeight="48dp"
                                 android:padding="4dp"
                                 android:src="@drawable/ic_more_vert"
+                                app:tint="?attr/colorOnSurfaceVariant"
                                 app:layout_constraintEnd_toEndOf="parent"
                                 app:layout_constraintTop_toTopOf="parent" />
 

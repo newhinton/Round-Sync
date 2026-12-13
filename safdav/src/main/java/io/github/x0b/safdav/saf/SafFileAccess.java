@@ -10,6 +10,7 @@ import io.github.x0b.safdav.file.ItemAccess;
 import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
 
+import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -88,7 +89,10 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 throw new FileAccessError();
             }
             try {
-                DocumentsContractAccess.copyBounded(stream, os, len);
+                long written = DocumentsContractAccess.copyBounded(stream, os, len);
+                if (written != len) {
+                    throw new FileAccessError(new EOFException("Short read: expected " + len + ", got " + written));
+                }
                 os.flush();
             } catch (IOException e) {
                 throw new FileAccessError(e);
@@ -103,6 +107,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     public SafFileItem createFile(Uri uri, String name, String mimeType) {
         DocumentFile parent = treeWalk(uri, true);
+        if (parent == null) {
+            throw new ItemNotFoundException();
+        }
         DocumentFile file = parent.createFile(mimeType, name);
         if (file == null) {
             throw new FileAccessError();
@@ -141,8 +148,19 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     @Override
     public void copyItem(Uri srcUri, Uri dstUri) {
         DocumentFile srcFile = treeWalk(srcUri, false);
-        InputStream srcStream = readFile(new SafFileItem(srcFile));
-        createFile(dstUri, dstUri.getLastPathSegment(), srcFile.getType(), srcStream, srcFile.length());
+        if (srcFile == null) {
+            throw new ItemNotFoundException();
+        }
+        try (InputStream srcStream = readFile(new SafFileItem(srcFile))) {
+            if (srcStream == null) {
+                throw new FileAccessError();
+            }
+            String dstName = dstUri.getLastPathSegment();
+            String mimeType = srcFile.getType() != null ? srcFile.getType() : "application/octet-stream";
+            createFile(dstUri, dstName, mimeType, srcStream, srcFile.length());
+        } catch (IOException e) {
+            throw new FileAccessError(e);
+        }
     }
 
     @Override
@@ -173,10 +191,16 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     DocumentFile treeWalk(Uri uri, boolean parentDirIfNotExist) {
         DocumentFile subFolder = buildRoot(uri);
+        if (subFolder == null) {
+            return null;
+        }
         String path = uri.getPath();
         String mediaPath = path.substring(path.indexOf(':') + 1);
         String[] directories = mediaPath.split("/");
         for (String directory : directories) {
+            if (subFolder == null) {
+                return null;
+            }
             DocumentFile file = subFolder.findFile(directory);
             if (file == null && parentDirIfNotExist) {
                 return subFolder;

@@ -141,6 +141,7 @@ class ReportNotifications(private val context: Context) {
             .setContentText(context.getString(if (success) R.string.operation_report_success_short_content else R.string.operation_report_fail_short_content, values.length()))
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setDeleteIntent(deleteIntent(success))
         NotificationUtils.createNotification(context, if (success) 90 else 91, builder.build())
     }

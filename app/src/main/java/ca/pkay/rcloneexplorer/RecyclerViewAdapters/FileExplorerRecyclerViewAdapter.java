@@ -37,7 +37,7 @@ import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.util.FLog;
 import de.schuelken.cloudbridge.search.SearchEngine;
 import io.github.x0b.safdav.SafAccessProvider;
-import io.github.x0b.safdav.file.FileAccessError;
+import io.github.x0b.safdav.file.SafException;
 
 public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileExplorerRecyclerViewAdapter.ViewHolder> {
 
@@ -131,30 +131,32 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
                 if(localLoad) {
                     bindSafFile(holder, item, glideOption);
                 } else {
-                    String[] serverParams = listener.getThumbnailServerParams();
-                    if (serverParams == null || serverParams.length < 2
-                            || serverParams[0] == null || serverParams[0].isEmpty()
-                            || serverParams[1] == null || serverParams[1].isEmpty()) {
-                        return;
+                    String[] serverParams = listener != null ? listener.getThumbnailServerParams() : null;
+                    int serverPort = -1;
+                    if (serverParams != null && serverParams.length >= 2
+                            && serverParams[0] != null && !serverParams[0].isEmpty()
+                            && serverParams[1] != null && !serverParams[1].isEmpty()) {
+                        try {
+                            serverPort = Integer.parseInt(serverParams[1]);
+                        } catch (NumberFormatException ignored) {
+                            serverPort = -1;
+                        }
                     }
-                    int serverPort;
-                    try {
-                        serverPort = Integer.parseInt(serverParams[1]);
-                    } catch (NumberFormatException e) {
-                        return;
+                    if (serverPort > 0) {
+                        String hiddenPath = Uri.encode(serverParams[0]);
+                        String encodedPath = encodePathSegments(item.getPath());
+                        String url = "http://127.0.0.1:" + serverPort + "/" + hiddenPath + '/' + encodedPath;
+                        Glide
+                                .with(context)
+                                .load(new PersistentGlideUrl(url))
+                                .apply(glideOption)
+                                .listener(thumbnailTintListener(holder))
+                                .thumbnail(0.1f)
+                                .into(holder.fileIcon);
+                    } else {
+                        holder.fileIcon.setImageTintList(holder.fileIconTint);
+                        holder.fileIcon.setImageResource(R.drawable.ic_file);
                     }
-                    if (serverPort <= 0) {
-                        return;
-                    }
-                    String hiddenPath = serverParams[0];
-                    String url = "http://127.0.0.1:" + serverPort + "/" + hiddenPath + '/' + item.getPath();
-                    Glide
-                            .with(context)
-                            .load(new PersistentGlideUrl(url))
-                            .apply(glideOption)
-                            .listener(thumbnailTintListener(holder))
-                            .thumbnail(0.1f)
-                            .into(holder.fileIcon);
                 }
 
             } else {
@@ -257,11 +259,26 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
                     .listener(thumbnailTintListener(holder))
                     .thumbnail(0.1f)
                     .into(holder.fileIcon);
-        } catch (FileAccessError e) {
+        } catch (SafException e) {
             FLog.e(TAG, "onBindViewHolder: SAF error", e);
             holder.fileIcon.setImageTintList(holder.fileIconTint);
             holder.fileIcon.setImageResource(R.drawable.ic_file);
         }
+    }
+
+    private static String encodePathSegments(@Nullable String path) {
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+        String[] segments = path.split("/", -1);
+        StringBuilder encoded = new StringBuilder();
+        for (int i = 0; i < segments.length; i++) {
+            if (i > 0) {
+                encoded.append('/');
+            }
+            encoded.append(Uri.encode(segments[i]));
+        }
+        return encoded.toString();
     }
 
     private RequestListener<Drawable> thumbnailTintListener(ViewHolder holder) {
@@ -377,6 +394,7 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         diff.removeAll(files);
         for (FileItem fileItem : diff) {
             int index = newData.indexOf(fileItem);
+            index = index < 0 ? files.size() : Math.min(index, files.size());
             files.add(index, fileItem);
             notifyItemInserted(index);
         }
@@ -505,7 +523,6 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
             holder.view.setBackgroundColor(Color.TRANSPARENT);
             if (selectedItems.size() == 0) {
                 isInSelectMode = false;
-                listener.onFileDeselected();
             }
             listener.onFileDeselected();
         } else {

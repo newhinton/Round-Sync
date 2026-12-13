@@ -1,10 +1,13 @@
 package ca.pkay.rcloneexplorer.Services;
 
 import android.app.IntentService;
+import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
@@ -22,7 +25,6 @@ import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.FlagsUtil;
-import ca.pkay.rcloneexplorer.util.NotificationUtils;
 import ca.pkay.rcloneexplorer.util.ServeTlsHelper;
 
 
@@ -120,9 +122,13 @@ public class StreamingService extends IntentService {
         }
         final String baseUrl = resolvedBaseUrl;
 
+        // Align LAN binding & TLS generation with Rclone.buildServeArgs:
+        // non-DLNA protocols only bind to LAN when allowRemoteAccess && hasCredentials.
+        boolean lanAccessEnabled = allowRemoteAccess && hasCredentials && protocol != SERVE_DLNA;
         ServeTlsHelper.TlsMaterial tlsMaterial = null;
-        String lanIp = allowRemoteAccess ? ServeTlsHelper.discoverLanIpv4Address() : null;
-        if (allowRemoteAccess && protocol != SERVE_DLNA) {
+        String lanIp = (lanAccessEnabled || (allowRemoteAccess && protocol == SERVE_DLNA))
+                ? ServeTlsHelper.discoverLanIpv4Address() : null;
+        if (lanAccessEnabled) {
             try {
                 tlsMaterial = ServeTlsHelper.createEphemeralServerTls(getCacheDir(), lanIp);
                 activeTlsMaterial = tlsMaterial;
@@ -139,17 +145,25 @@ public class StreamingService extends IntentService {
         Intent cancelIntent = new Intent(this, ServeCancelAction.class);
         PendingIntent cancelPendingIntent = PendingIntent.getBroadcast(this, 0, cancelIntent, flags);
 
+        Notification publicNotification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_streaming)
+                .setContentTitle(getString(R.string.streaming_service_notification_title))
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build();
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_streaming)
                 .setContentTitle(getString(R.string.streaming_service_notification_title))
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicNotification)
                 .setContentIntent(pendingIntent)
                 .addAction(R.drawable.ic_cancel_download, getString(R.string.cancel), cancelPendingIntent);
 
         List<String> detailLines = new ArrayList<>();
         if (showNotificationText) {
             String scheme = tlsMaterial != null ? "https" : "http";
-            String displayHost = (allowRemoteAccess && lanIp != null) ? lanIp : "127.0.0.1";
+            String displayHost = (lanAccessEnabled && lanIp != null) ? lanIp : "127.0.0.1";
             if (tlsMaterial != null && (protocol == SERVE_HTTP || protocol == SERVE_WEBDAV)) {
                 StringBuilder urlSb = new StringBuilder(scheme).append("://").append(displayHost).append(':').append(port);
                 if (baseUrl != null && !baseUrl.isEmpty()) {
@@ -164,7 +178,7 @@ public class StreamingService extends IntentService {
                     uriBuilder.appendPath(baseUrl);
                 }
                 Uri uri = uriBuilder.build();
-                if (!allowRemoteAccess && (protocol == SERVE_HTTP || protocol == SERVE_WEBDAV)) {
+                if (!lanAccessEnabled && (protocol == SERVE_HTTP || protocol == SERVE_WEBDAV)) {
                     Intent webPageIntent = new Intent(Intent.ACTION_VIEW, uri);
                     webPageIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                     PendingIntent webPagePendingIntent = PendingIntent.getActivity(this, 0, webPageIntent, flags);
@@ -258,11 +272,18 @@ public class StreamingService extends IntentService {
     }
 
     private void setNotificationChannel() {
-        NotificationUtils.createNotificationChannel(this,
-                CHANNEL_ID,
-                CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_LOW,
-                getString(R.string.streaming_service_notification_channel_description)
-        );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setDescription(getString(R.string.streaming_service_notification_channel_description));
+            channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PRIVATE);
+            NotificationManager notificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (notificationManager != null) {
+                notificationManager.createNotificationChannel(channel);
+            }
+        }
     }
 }

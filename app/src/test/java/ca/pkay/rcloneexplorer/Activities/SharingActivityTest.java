@@ -14,10 +14,10 @@ import java.util.Set;
 public class SharingActivityTest {
 
     @Test
-    public void allowsOnlyContentAndFileSchemes() {
+    public void allowsOnlyContentScheme() {
         assertTrue(SharingActivity.isAllowedShareScheme("content"));
         assertTrue(SharingActivity.isAllowedShareScheme("CONTENT"));
-        assertTrue(SharingActivity.isAllowedShareScheme("file"));
+        assertFalse(SharingActivity.isAllowedShareScheme("file"));
         assertFalse(SharingActivity.isAllowedShareScheme(null));
         assertFalse(SharingActivity.isAllowedShareScheme("http"));
         assertFalse(SharingActivity.isAllowedShareScheme("https"));
@@ -60,5 +60,21 @@ public class SharingActivityTest {
         assertTrue(SharingActivity.isInternalPrivatePath("/proc/1234/environ", dataDir, pkg));
         assertTrue(SharingActivity.isInternalPrivatePath("/proc", dataDir, pkg));
         assertFalse(SharingActivity.isInternalPrivatePath("/storage/emulated/0/Download/photo.jpg", dataDir, pkg));
+    }
+
+    @Test
+    public void blocksExternalAppPrivateDirsAndAndroidDataSegment() {
+        String dataDir = "/data/user/0/de.schuelken.cloudbridge";
+        String pkg = "de.schuelken.cloudbridge";
+        String extFiles = "/storage/emulated/0/Android/data/" + pkg + "/files";
+        String extCache = "/storage/emulated/0/Android/data/" + pkg + "/cache";
+
+        assertTrue(SharingActivity.isInternalPrivatePath(extFiles, dataDir, pkg, extFiles, extCache));
+        assertTrue(SharingActivity.isInternalPrivatePath(extFiles + "/logs/debug.log", dataDir, pkg, extFiles, extCache));
+        assertTrue(SharingActivity.isInternalPrivatePath(extCache + "/preview/secret.jpg", dataDir, pkg, extFiles, extCache));
+        assertTrue(SharingActivity.isInternalPrivatePath("/sdcard/Android/data/" + pkg + "/files/a.txt", dataDir, pkg, null, null));
+        assertTrue(SharingActivity.isInternalPrivatePath("/sdcard/Android/data/" + pkg, dataDir, pkg, null, null));
+        assertFalse(SharingActivity.isInternalPrivatePath("/sdcard/Android/data/" + pkg + ".other/files/a.txt", dataDir, pkg, extFiles, extCache));
+        assertFalse(SharingActivity.isInternalPrivatePath("/storage/emulated/0/Download/photo.jpg", dataDir, pkg, extFiles, extCache));
     }
 }

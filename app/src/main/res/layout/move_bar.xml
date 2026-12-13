@@ -14,7 +14,8 @@
     <com.google.android.material.card.MaterialCardView
         style="@style/FileListBottomBars"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:theme="@style/FileListBottomBars"
         app:cardCornerRadius="@dimen/cardCornerRadius"
         app:cardElevation="2dp"
@@ -22,7 +23,8 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="56dp">
+            android:layout_height="wrap_content"
+            android:minHeight="56dp">
 
             <ImageView
                 android:id="@+id/new_folder"
@@ -40,7 +42,7 @@
                 android:paddingEnd="12dp"
                 android:paddingBottom="12dp"
                 android:src="@drawable/ic_create_new_folder"
-                app:tint="?attr/colorOnPrimaryContainer" />
+                app:tint="?attr/colorOnTertiary" />
 
 
             <View

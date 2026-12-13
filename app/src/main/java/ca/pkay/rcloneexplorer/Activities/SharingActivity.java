@@ -11,6 +11,7 @@ import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.AsyncTask;
+import android.os.BadParcelableException;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.widget.Toast;
@@ -18,12 +19,14 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
-import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.IntentCompat;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
+
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -32,6 +35,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -56,8 +60,8 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
 
     private static final String TAG = "SharingActivity";
     private Fragment fragment;
-    private ArrayList<String> uploadList;
-    private boolean isDataReady;
+    private List<String> uploadList;
+    private volatile boolean isDataReady;
     private boolean uploadQueued;
     private CopyFile copyTask;
 
@@ -81,7 +85,18 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
         setSupportActionBar(toolbar);
 
         Rclone rclone = new Rclone(this);
-        uploadList = new ArrayList<>();
+        uploadList = Collections.synchronizedList(new ArrayList<>());
+
+        if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
+            MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this, R.style.RoundedCornersDialog);
+            builder
+                    .setTitle(R.string.app_not_configured)
+                    .setMessage(R.string.open_app_to_configure)
+                    .setPositiveButton(R.string.ok, (dialog, which) -> finish())
+                    .setOnCancelListener(dialog -> finish())
+                    .show();
+            return;
+        }
 
         Intent intent = getIntent();
         String action = intent.getAction();
@@ -96,16 +111,11 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
             return;
         }
 
-        if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.getRemotes().isEmpty()) {
-            AlertDialog.Builder builder = new AlertDialog.Builder(this);
-            builder
-                    .setTitle(R.string.app_not_configured)
-                    .setMessage(R.string.open_app_to_configure)
-                    .setPositiveButton(R.string.ok, (dialog, which) -> finish())
-                    .show();
-        } else {
-            startRemotesFragment();
+        if (isFinishing()) {
+            return;
         }
+
+        startRemotesFragment();
     }
 
     @Override
@@ -148,7 +158,14 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
     }
 
     private void copyFile(Intent intent) {
-        Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        Uri uri;
+        try {
+            uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri.class);
+        } catch (BadParcelableException | ClassCastException e) {
+            FLog.e(TAG, "copyFile: invalid EXTRA_STREAM parcelable", e);
+            finish();
+            return;
+        }
         if (uri == null) {
             finish();
             return;
@@ -159,8 +176,15 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
     }
 
     private void copyFiles(Intent intent) {
-        ArrayList<Uri> uris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-        if (uris == null) {
+        ArrayList<Uri> uris;
+        try {
+            uris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri.class);
+        } catch (BadParcelableException | ClassCastException e) {
+            FLog.e(TAG, "copyFiles: invalid EXTRA_STREAM parcelable list", e);
+            finish();
+            return;
+        }
+        if (uris == null || uris.isEmpty()) {
             finish();
             return;
         }
@@ -190,20 +214,34 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
             loadingDialog = new LoadingDialog()
                     .setTitle(R.string.loading)
                     .setNegativeButton(R.string.cancel)
-                    .setOnNegativeListener(() -> cancel(true));
+                    .setOnNegativeListener(() -> {
+                        cancel(true);
+                        finish();
+                    });
             loadingDialog.show(getSupportFragmentManager(), "loading dialog");
         }
 
         @Override
         protected Void doInBackground(Void... voids) {
-            while (!isDataReady) {
+            while (!isDataReady && !isCancelled()) {
                 try {
                     Thread.sleep(3000);
                 } catch (InterruptedException e) {
                     FLog.e(TAG, "UploadTask/doInBackground: error waiting for data", e);
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
             return null;
+        }
+
+        @Override
+        protected void onCancelled() {
+            super.onCancelled();
+            Dialogs.dismissSilently(loadingDialog);
+            if (!isFinishing() && !isDestroyed()) {
+                finish();
+            }
         }
 
         @Override
@@ -211,9 +249,13 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
             super.onPostExecute(aVoid);
             Dialogs.dismissSilently(loadingDialog);
 
-            if (isFinishing() || isDestroyed()) return;
+            if (isCancelled() || isFinishing() || isDestroyed()) return;
             uploadQueued = true;
-            for (String uploadFile : uploadList) {
+            List<String> filesToUpload;
+            synchronized (uploadList) {
+                filesToUpload = new ArrayList<>(uploadList);
+            }
+            for (String uploadFile : filesToUpload) {
                 EphemeralTaskManager.Companion.queueUpload(this.context, remote, uploadFile, path, true);
             }
             finish();
@@ -222,7 +264,7 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
 
     @VisibleForTesting
     static boolean isAllowedShareScheme(@Nullable String scheme) {
-        return "content".equalsIgnoreCase(scheme) || "file".equalsIgnoreCase(scheme);
+        return "content".equalsIgnoreCase(scheme);
     }
 
     @VisibleForTesting
@@ -309,11 +351,30 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
             @Nullable String canonicalSrc,
             @Nullable String internalDataDir,
             @Nullable String packageName) {
+        return isInternalPrivatePath(canonicalSrc, internalDataDir, packageName, null, null);
+    }
+
+    @VisibleForTesting
+    @SuppressLint("SdCardPath")
+    static boolean isInternalPrivatePath(
+            @Nullable String canonicalSrc,
+            @Nullable String internalDataDir,
+            @Nullable String packageName,
+            @Nullable String externalFilesDir,
+            @Nullable String externalCacheDir) {
         if (canonicalSrc == null || canonicalSrc.isEmpty()
                 || internalDataDir == null || internalDataDir.isEmpty()) {
             return true;
         }
         if (canonicalSrc.equals(internalDataDir) || canonicalSrc.startsWith(internalDataDir + File.separator)) {
+            return true;
+        }
+        if (externalFilesDir != null && !externalFilesDir.isEmpty()
+                && (canonicalSrc.equals(externalFilesDir) || canonicalSrc.startsWith(externalFilesDir + File.separator))) {
+            return true;
+        }
+        if (externalCacheDir != null && !externalCacheDir.isEmpty()
+                && (canonicalSrc.equals(externalCacheDir) || canonicalSrc.startsWith(externalCacheDir + File.separator))) {
             return true;
         }
         if (canonicalSrc.equals("/proc") || canonicalSrc.startsWith("/proc/")) {
@@ -331,6 +392,12 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                         || canonicalSrc.charAt(idx + suffix.length()) == '/')) {
                     return true;
                 }
+            }
+            String androidDataSegment = "/Android/data/" + packageName;
+            int androidDataIdx = canonicalSrc.indexOf(androidDataSegment);
+            if (androidDataIdx >= 0 && (androidDataIdx + androidDataSegment.length() == canonicalSrc.length()
+                    || canonicalSrc.charAt(androidDataIdx + androidDataSegment.length()) == '/')) {
+                return true;
             }
         }
         return false;
@@ -378,8 +445,12 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                         String rawPath = uri.getPath();
                         String canonicalSrc = new File(rawPath).getCanonicalPath();
                         String internalDataDir = new File(getApplicationInfo().dataDir).getCanonicalPath();
-                        if (isInternalPrivatePath(rawPath, internalDataDir, getPackageName())
-                                || isInternalPrivatePath(canonicalSrc, internalDataDir, getPackageName())) {
+                        File extFiles = getExternalFilesDir(null);
+                        File extCache = getExternalCacheDir();
+                        String externalFilesDir = extFiles != null ? extFiles.getCanonicalPath() : null;
+                        String externalCacheDir = extCache != null ? extCache.getCanonicalPath() : null;
+                        if (isInternalPrivatePath(rawPath, internalDataDir, getPackageName(), externalFilesDir, externalCacheDir)
+                                || isInternalPrivatePath(canonicalSrc, internalDataDir, getPackageName(), externalFilesDir, externalCacheDir)) {
                             FLog.e(TAG, "Copy error: rejected internal file URI");
                             success = false;
                             continue;

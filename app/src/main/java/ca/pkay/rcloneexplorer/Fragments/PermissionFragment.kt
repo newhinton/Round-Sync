@@ -61,9 +61,14 @@ class PermissionFragment : Fragment() {
         if(mPermissionManager.grantedStorage() &&
             mPermissionManager.grantedNotifications() &&
             mPermissionManager.grantedBatteryOptimizationExemption() &&
-            mPermissionManager.grantedStorage()) {
+            mPermissionManager.grantedAlarms()) {
             (requireActivity() as MainActivity).startRemotesFragment()
         }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
     }
 
     companion object {

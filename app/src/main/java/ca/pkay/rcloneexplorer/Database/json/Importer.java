@@ -108,6 +108,50 @@ public class Importer {
     }
 
     @android.annotation.SuppressLint("SdCardPath")
+    public static boolean isPathInsideAppDataDir(@Nullable Context context, @Nullable String path) {
+        if (context == null || path == null || path.trim().isEmpty()) {
+            return false;
+        }
+        String trimmed = path.trim();
+        if (trimmed.indexOf('\0') >= 0) {
+            return true;
+        }
+        String internalDataDir = null;
+        if (context.getApplicationInfo() != null && context.getApplicationInfo().dataDir != null) {
+            try {
+                internalDataDir = new File(context.getApplicationInfo().dataDir).getCanonicalPath();
+            } catch (IOException ignored) {
+                internalDataDir = null;
+            }
+        }
+        String packageName = context.getPackageName();
+        if ((packageName == null || packageName.isEmpty()) && internalDataDir != null) {
+            packageName = new File(internalDataDir).getName();
+        }
+        if (internalDataDir == null && (packageName == null || packageName.isEmpty())) {
+            return true;
+        }
+        try {
+            String canonicalPath = new File(trimmed).getCanonicalPath();
+            if ("/".equals(canonicalPath) || canonicalPath.equals("/proc") || canonicalPath.startsWith("/proc/")) {
+                return true;
+            }
+            if (internalDataDir != null && (canonicalPath.equals(internalDataDir)
+                    || canonicalPath.startsWith(internalDataDir + File.separator)
+                    || internalDataDir.startsWith(canonicalPath + File.separator))) {
+                return true;
+            }
+            if (packageName != null && !packageName.isEmpty()
+                    && isAliasOfInternalDataDir(canonicalPath, packageName)) {
+                return true;
+            }
+            return false;
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    @android.annotation.SuppressLint("SdCardPath")
     private static boolean isAliasOfInternalDataDir(String canonicalPath, String packageName) {
         String dataDataPrefix = "/data/data/" + packageName;
         if (canonicalPath.equals(dataDataPrefix)

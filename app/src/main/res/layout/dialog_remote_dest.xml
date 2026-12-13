@@ -84,7 +84,7 @@
         android:layout_height="match_parent"
         android:layout_below="@+id/appBar"
         android:layout_above="@+id/bottom_bar"
-        android:layout_marginTop="?attr/actionBarSize"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior"
         android:paddingTop="8dp">
 
         <LinearLayout

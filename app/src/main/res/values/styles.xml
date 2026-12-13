@@ -18,7 +18,7 @@
         <item name="android:windowNoTitle">true</item>
     </style>
 
-    <style name="DialogThemeFullScreen">
+    <style name="DialogThemeFullScreen" parent="ThemeOverlay.Material3.Dialog">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowIsFloating">false</item>
     </style>

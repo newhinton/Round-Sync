@@ -71,6 +71,7 @@ class AppErrorNotificationManager(var mContext: Context) {
                 mContext.getString(R.string.cancel),
                 contentIntent
             )*/
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
 
         val notificationManager = NotificationManagerCompat.from(mContext)
@@ -108,6 +109,7 @@ class AppErrorNotificationManager(var mContext: Context) {
             .setContentIntent(contentIntent)
             .addAction(R.drawable.ic_twotone_error_24, mContext.getString(R.string.reauthenticate), contentIntent)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
 
         val notificationManager = NotificationManagerCompat.from(mContext)

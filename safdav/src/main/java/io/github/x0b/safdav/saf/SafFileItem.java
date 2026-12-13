@@ -27,7 +27,7 @@ public class SafFileItem implements SafItem {
         rfc1123 = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
         rfc1123.setTimeZone(TimeZone.getTimeZone("GMT"));
 
-        rfc3339 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault());
+        rfc3339 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         rfc3339.setTimeZone(TimeZone.getTimeZone("UTC"));
     }
 
@@ -39,7 +39,7 @@ public class SafFileItem implements SafItem {
         if(this.file.getName() == null) return "";
         try {
             if(isCollection()){
-                return URLEncoder.encode(this.file.getName(), "UTF-8") + "/".replaceAll("\\+", "%20");
+                return URLEncoder.encode(this.file.getName(), "UTF-8").replaceAll("\\+", "%20") + "/";
             } else {
                 return URLEncoder.encode(this.file.getName(), "UTF-8").replaceAll("\\+", "%20");
             }

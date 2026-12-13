@@ -24,7 +24,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
@@ -263,6 +263,12 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
                     AppShortcutsHelper.populateAppShortcuts(context, remotes);
                 }
                 break;
+            case CONFIG_EDIT_CODE:
+                refreshRemotes();
+                if (pinToDrawerListener != null) {
+                    pinToDrawerListener.addRemoteToNavDrawer();
+                }
+                break;
         }
     }
 
@@ -429,7 +435,7 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         Set<String> hiddenRemotes = sharedPreferences.getStringSet(getString(R.string.shared_preferences_hidden_remotes), new HashSet<>());
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
 
         builder.setTitle(R.string.select_remotes_to_hide);
         final ArrayList<RemoteItem> remotes = new ArrayList<>(rclone.getRemotes());
@@ -602,7 +608,7 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
     }
 
     private void deleteRemote(final RemoteItem remoteItem) {
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
         builder.setTitle(R.string.delete_remote_title);
         builder.setMessage(remoteItem.getDisplayName());
         builder.setNegativeButton(R.string.cancel, null);
@@ -633,28 +639,30 @@ public class RemotesFragment extends Fragment implements RemotesRecyclerViewAdap
             SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
             SharedPreferences.Editor editor = sharedPreferences.edit();
 
-            Set<String> pinnedRemotes = sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_pinned_remotes), new HashSet<>());
+            Set<String> pinnedRemotes = new HashSet<>(sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_pinned_remotes), new HashSet<>()));
             if (pinnedRemotes.contains(remoteItem.getName())) {
                 pinnedRemotes.remove(remoteItem.getName());
-                editor.putStringSet(context.getString(R.string.shared_preferences_pinned_remotes), new HashSet<>(pinnedRemotes));
+                editor.putStringSet(context.getString(R.string.shared_preferences_pinned_remotes), pinnedRemotes);
                 editor.apply();
             }
 
-            Set<String> hiddenRemotes = sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_hidden_remotes), new HashSet<>());
+            Set<String> hiddenRemotes = new HashSet<>(sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_hidden_remotes), new HashSet<>()));
             if (hiddenRemotes.contains(remoteItem.getName())) {
                 hiddenRemotes.remove(remoteItem.getName());
-                editor.putStringSet(context.getString(R.string.shared_preferences_hidden_remotes), new HashSet<>(hiddenRemotes));
+                editor.putStringSet(context.getString(R.string.shared_preferences_hidden_remotes), hiddenRemotes);
                 editor.apply();
             }
 
             AppShortcutsHelper.removeAppShortcut(context, remoteItem.getName());
 
-            Set<String> drawerPinnedRemote = sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>());
+            Set<String> drawerPinnedRemote = new HashSet<>(sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>()));
             if (drawerPinnedRemote.contains(remoteItem.getName())) {
                 drawerPinnedRemote.remove(remoteItem.getName());
-                editor.putStringSet(context.getString(R.string.shared_preferences_drawer_pinned_remotes), new HashSet<>(pinnedRemotes));
+                editor.putStringSet(context.getString(R.string.shared_preferences_drawer_pinned_remotes), drawerPinnedRemote);
                 editor.apply();
-                pinToDrawerListener.removeRemoteFromNavDrawer();
+                if (pinToDrawerListener != null) {
+                    pinToDrawerListener.removeRemoteFromNavDrawer();
+                }
             }
             
             recyclerViewAdapter.removeItem(remoteItem);

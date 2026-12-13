@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import ca.pkay.rcloneexplorer.notifications.ReportNotifications
+import java.util.concurrent.Executors
 
 class ClearReportBroadcastReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent) {
@@ -13,6 +14,19 @@ class ClearReportBroadcastReceiver : BroadcastReceiver() {
             ReportNotifications.REPORT_FAIL_DELETE_INTENT -> false
             else -> return
         }
-        ReportNotifications(context).clearIfCurrent(success, intent.getStringExtra(ReportNotifications.EXTRA_GENERATION))
+        val token = intent.getStringExtra(ReportNotifications.EXTRA_GENERATION)
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        EXECUTOR.execute {
+            try {
+                ReportNotifications(appContext).clearIfCurrent(success, token)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    companion object {
+        private val EXECUTOR = Executors.newSingleThreadExecutor()
     }
 }

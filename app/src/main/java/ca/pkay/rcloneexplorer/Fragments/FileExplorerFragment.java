@@ -39,7 +39,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
-import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
@@ -191,7 +191,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private String thumbnailServerAuth;
     private int thumbnailServerPort;
     private boolean wrapFilenames;
+    private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefChangeListener;
+    private TextWatcher searchTextWatcher;
+    private static final OkHttpClient STREAM_HTTP_CLIENT = new OkHttpClient.Builder().build();
 
     private enum SearchScope { FOLDER, RECURSIVE, INDEXED }
     private SearchScope searchScope = SearchScope.FOLDER;
@@ -299,7 +302,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         originalToolbarTitle = ((FragmentActivity) context).getTitle().toString();
         setTitle();
 
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
+        sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
         sortOrder = sharedPreferences.getInt(SHARED_PREFS_SORT_ORDER, SortDialog.ALPHA_ASCENDING);
         showThumbnails = sharedPreferences.getBoolean(getString(R.string.pref_key_show_thumbnails), false);
         isDarkTheme = ActivityHelper.isDarkTheme(this.getActivity());
@@ -782,7 +785,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     }
 
     private void emptyTrash() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
         builder.setMessage(R.string.empty_trash_confirmation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.ok, (dialog, which) -> new EmptyTrashTask().execute())
@@ -1010,7 +1013,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     public void onDestroyView() {
         super.onDestroyView();
         cancelActiveSearch();
-        if (searchBar != null) searchBar.setVisibility(View.GONE);
+        if (searchBar != null) {
+            if (searchTextWatcher != null) {
+                EditText searchField = searchBar.findViewById(R.id.search_field);
+                if (searchField != null) {
+                    searchField.removeTextChangedListener(searchTextWatcher);
+                }
+                searchTextWatcher = null;
+            }
+            searchBar.setVisibility(View.GONE);
+        }
         if (searchFiltersBar != null) searchFiltersBar.setVisibility(View.GONE);
         if (searchStatusBar != null) searchStatusBar.setVisibility(View.GONE);
         if (searchButton != null) searchButton.setVisibility(View.GONE);
@@ -1019,6 +1031,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (sharedPreferences != null && prefChangeListener != null) {
+            sharedPreferences.unregisterOnSharedPreferenceChangeListener(prefChangeListener);
+            prefChangeListener = null;
+        }
         cancelActiveSearch();
         searchExecutor.shutdownNow();
     }
@@ -1124,7 +1140,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         view.findViewById(R.id.select_move).setOnClickListener(v -> moveLocationSelected());
         view.findViewById(R.id.new_folder).setOnClickListener(v -> onCreateNewDirectory());
 
-        ((EditText)searchBar.findViewById(R.id.search_field)).addTextChangedListener(new TextWatcher() {
+        EditText searchField = searchBar.findViewById(R.id.search_field);
+        if (searchTextWatcher != null) {
+            searchField.removeTextChangedListener(searchTextWatcher);
+        }
+        searchTextWatcher = new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
 
@@ -1139,7 +1159,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             public void afterTextChanged(Editable s) {
 
             }
-        });
+        };
+        searchField.addTextChangedListener(searchTextWatcher);
     }
 
     private void searchDirContent(String search) {
@@ -1317,10 +1338,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             }
             buildStackFromPath(moveStartPath);
             breadcrumbView.clearCrumbs();
+            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             if (!moveStartPath.equals("//" + remoteName)) {
                 breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
             }
-            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             moveStartPath = null;
         }
     }
@@ -1458,7 +1479,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         searchBar.setVisibility(View.GONE);
         ((FragmentActivity) context).setTitle(originalToolbarTitle);
         showNavDrawerButtonInToolbar();
-        prefChangeListener = null;
         isRunning = false;
         context = null;
     }
@@ -1649,7 +1669,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                     break;
                 case R.id.action_serve:
                     String[] serveOptions = getResources().getStringArray(R.array.serve_options);
-                    AlertDialog.Builder builder = new AlertDialog.Builder(context);
+                    MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
                     builder.setItems(serveOptions, (dialog, which) -> {
                         Intent intent = new Intent(getContext(), StreamingService.class);
                         intent.putExtra(StreamingService.ALLOW_REMOTE_ACCESS, false);
@@ -1780,7 +1800,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         syncTargetRemote = targetRemote != null ? targetRemote : remote;
         syncRemotePath = path;
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
 
         String[] options = getResources().getStringArray(R.array.sync_direction_options);
         builder.setTitle(R.string.select_sync_direction);
@@ -1829,7 +1849,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     private void deleteFiles(final List<FileItem> deleteList) {
         String title = getResources().getQuantityString(R.plurals.delete_x_items, deleteList.size(), deleteList.size());
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
         builder
                 .setTitle(title)
                 .setNegativeButton(getResources().getString(R.string.cancel), null)
@@ -2484,7 +2504,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 }
             }
 
-            OkHttpClient client = new OkHttpClient.Builder().build();
             Request request = new Request.Builder().url(uri.toString()).head().build();
             int code = -1;
 
@@ -2492,9 +2511,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             boolean available = false;
             while (waitTime > 0) {
                 long waitStart = System.nanoTime();
-                try {
-                    FLog.v(TAG, "doInBackground: HEAD %s", uri.toString());
-                    Response response = client.newCall(request).execute();
+                FLog.v(TAG, "doInBackground: HEAD %s", uri.toString());
+                try (Response response = STREAM_HTTP_CLIENT.newCall(request).execute()) {
                     code = response.code();
 
                     if(BuildConfig.DEBUG) {

@@ -7,9 +7,12 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
@@ -53,17 +56,34 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
     private var color = R.color.intro_color1
 
     override fun onResume() {
-        enableEdgeToEdge()
         super.onResume()
         setImmersiveMode()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             WindowCompat.setDecorFitsSystemWindows(window, false)
         }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        val contentView = findViewById<View>(android.R.id.content)
+        val initialL = contentView.paddingLeft
+        val initialT = contentView.paddingTop
+        val initialR = contentView.paddingRight
+        val initialB = contentView.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(contentView) { v, windowInsets ->
+            val bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(
+                initialL + bars.left,
+                initialT + bars.top,
+                initialR + bars.right,
+                initialB + bars.bottom
+            )
+            windowInsets
+        }
         setImmersiveMode()
         showStatusBar(true)
 

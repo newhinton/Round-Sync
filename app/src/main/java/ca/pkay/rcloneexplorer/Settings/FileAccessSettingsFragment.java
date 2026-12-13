@@ -30,6 +30,7 @@ import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper;
 import ca.pkay.rcloneexplorer.Services.RcdService;
 import ca.pkay.rcloneexplorer.VirtualContentProvider;
+import io.github.x0b.safdav.SafAccessProvider;
 import io.github.x0b.safdav.file.SafConstants;
 
 import java.util.List;
@@ -164,6 +165,7 @@ public class FileAccessSettingsFragment extends Fragment {
             listView.setVisibility(View.GONE);
             addButtonContainer.setVisibility(View.GONE);
             rclone.deleteRemote(SafConstants.SAF_REMOTE_NAME);
+            SafAccessProvider.stopServer();
         }
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = sharedPreferences.edit();

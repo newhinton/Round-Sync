@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -16,6 +17,10 @@ import java.util.UUID
 
 class SyncRestartAction : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.hasExtra(EXTRA_NOTIFICATION_ID)) {
+            val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0)
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        }
         val payload = intent.getByteArrayExtra(RETRY_INPUT)
         if (payload == null) {
             // Accept saved-sync actions created before the app was updated.
@@ -34,8 +39,14 @@ class SyncRestartAction : BroadcastReceiver() {
 
     companion object {
         private const val RETRY_INPUT = "retry_input"
+        private const val EXTRA_NOTIFICATION_ID = "notification_id"
 
-        fun pendingIntent(context: Context, workId: UUID, input: Data): PendingIntent? {
+        fun pendingIntent(
+            context: Context,
+            workId: UUID,
+            input: Data,
+            notificationId: Int? = null
+        ): PendingIntent? {
             val payload = try {
                 Data.Builder().putAll(input)
                     .putString(NotificationRetryWorker.ORIGINAL_WORK_ID, workId.toString())
@@ -47,6 +58,9 @@ class SyncRestartAction : BroadcastReceiver() {
             val intent = Intent(context, SyncRestartAction::class.java)
                 .setData(Uri.fromParts("cloudbridge-retry", workId.toString(), null))
                 .putExtra(RETRY_INPUT, payload)
+            if (notificationId != null) {
+                intent.putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
             return PendingIntent.getBroadcast(context, 0, intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
         }

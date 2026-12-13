@@ -50,7 +50,20 @@ public class RemoteConfigHelper {
             return false;
         }
         
-        // Capture stderr in background thread for debugging
+        // Drain stdout and stderr in background daemon threads to prevent pipe buffer deadlocks
+        Thread outputReader = new Thread(() -> {
+            try (java.io.InputStream input = process.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                while (input.read(buffer) != -1) {
+                    // discard stdout
+                }
+            } catch (java.io.IOException e) {
+                Log.e("RemoteConfigHelper", "Error reading stdout", e);
+            }
+        }, "rclone-config-stdout");
+        outputReader.setDaemon(true);
+        outputReader.start();
+
         final StringBuilder errorOutput = new StringBuilder();
         Thread errorReader = new Thread(() -> {
             try (java.io.BufferedReader reader = new java.io.BufferedReader(
@@ -62,9 +75,10 @@ public class RemoteConfigHelper {
             } catch (java.io.IOException e) {
                 Log.e("RemoteConfigHelper", "Error reading stderr", e);
             }
-        });
+        }, "rclone-config-stderr");
+        errorReader.setDaemon(true);
         errorReader.start();
-        
+
         int exitCode;
         while (true) {
             try {
@@ -74,12 +88,13 @@ public class RemoteConfigHelper {
                 try {
                     exitCode = process.exitValue();
                     break;
-                } catch (IllegalStateException ignored) {}
+                } catch (IllegalThreadStateException ignored) {}
             }
         }
-        
-        // Wait for error reader to finish
+
+        // Wait for stream readers to finish
         try {
+            outputReader.join(1000);
             errorReader.join(1000);
         } catch (InterruptedException ignored) {}
         

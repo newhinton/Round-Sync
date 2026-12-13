@@ -11,7 +11,7 @@ class EditIntPreference(context: Context, attrs: AttributeSet): EditTextPreferen
         if(value == null) {
             return false
         }
-        return persistInt(Integer.valueOf(value))
+        return value.toIntOrNull()?.let { persistInt(it) } ?: false
     }
 
     override fun onSetInitialValue(defaultValue: Any?) {

@@ -148,13 +148,20 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     }
 
     private void copyTrigger(Trigger trigger){
-        trigger.setTitle(trigger.getTitle() + context.getString(R.string.trigger_copy_suffix));
-        Trigger newTrigger = (new DatabaseHandler(context)).createTrigger(trigger, false);
+        Trigger copy = new Trigger(Trigger.TRIGGER_ID_DOESNTEXIST);
+        copy.setTitle(trigger.getTitle() + context.getString(R.string.trigger_copy_suffix));
+        copy.setEnabled(trigger.isEnabled());
+        copy.setWeekdays((byte) trigger.getWeekdays());
+        copy.setTime(trigger.getTime());
+        copy.setTriggerTarget(trigger.getTriggerTarget());
+        copy.setType(trigger.getType());
+        Trigger newTrigger = (new DatabaseHandler(context)).createTrigger(copy, false);
         triggers.add(newTrigger);
         notifyItemInserted(triggers.size() - 1);
     }
 
     public void deleteTrigger(Trigger trigger) {
+        new TriggerService(context).cancelTrigger(trigger.getId());
         new DatabaseHandler(context).deleteTrigger(trigger.getId());
         int index = triggers.indexOf(trigger);
         if (index >= 0) {

@@ -47,11 +47,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@android:color/transparent"
-            android:contentDescription="@string/file_options_content_description"
+            android:contentDescription="@string/delete"
             android:minWidth="48dp"
             android:minHeight="48dp"
             android:padding="4dp"
             android:src="@drawable/ic_delete"
+            app:tint="?attr/colorOnSurfaceVariant"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent" />

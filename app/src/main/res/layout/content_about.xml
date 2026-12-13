@@ -41,7 +41,9 @@
                         android:layout_height="wrap_content"
                         android:layout_gravity="center_vertical"
                         android:contentDescription="@string/app_version"
-                        android:src="@drawable/ic_info_outline" />
+                        android:src="@drawable/ic_info_outline"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <LinearLayout
                         android:layout_width="wrap_content"
@@ -76,7 +78,9 @@
                         android:layout_gravity="center_vertical"
                         android:contentDescription="@string/rclone_version"
                         android:gravity="center_vertical"
-                        android:src="@drawable/ic_info_outline" />
+                        android:src="@drawable/ic_info_outline"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <LinearLayout
                         android:layout_width="wrap_content"
@@ -120,6 +124,7 @@
                     android:layout_gravity="center_vertical"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -127,7 +132,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:src="@drawable/ic_changelog"
-                        android:contentDescription="@string/changelog" />
+                        android:contentDescription="@string/changelog"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -145,6 +152,7 @@
                         android:layout_gravity="center_vertical"
                         android:orientation="horizontal"
                         android:gravity="center_vertical"
+                        android:background="?attr/selectableItemBackground"
                         android:clickable="true"
                         android:focusable="true">
 
@@ -152,7 +160,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:src="@drawable/ic_contributor"
-                            android:contentDescription="@string/license_and_contributors" />
+                            android:contentDescription="@string/license_and_contributors"
+                            android:importantForAccessibility="no"
+                            app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                             android:layout_width="wrap_content"
@@ -170,6 +180,7 @@
                     android:layout_gravity="center_vertical"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -177,7 +188,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:src="@drawable/ic_libraries"
-                        android:contentDescription="@string/credits_libraries" />
+                        android:contentDescription="@string/credits_libraries"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -195,6 +208,7 @@
                     android:orientation="horizontal"
                     android:layout_gravity="center_vertical"
                     android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true" >
 
@@ -202,7 +216,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:src="@drawable/ic_mark_github"
-                        android:contentDescription="@string/star_on_github" />
+                        android:contentDescription="@string/star_on_github"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -220,6 +236,7 @@
                     android:layout_gravity="center_vertical"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true">
 
@@ -227,7 +244,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:src="@drawable/ic_bug_report"
-                        android:contentDescription="@string/report_a_bug" />
+                        android:contentDescription="@string/report_a_bug"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -270,7 +289,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:src="@drawable/ic_person_outline"
-                            android:contentDescription="@string/maintainer_name" />
+                            android:contentDescription="@string/maintainer_name"
+                            android:importantForAccessibility="no"
+                            app:tint="?attr/colorOnSurfaceVariant" />
                 <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -287,6 +308,7 @@
                         android:orientation="horizontal"
                         android:layout_gravity="center_vertical"
                         android:gravity="center_vertical"
+                        android:background="?attr/selectableItemBackground"
                         android:clickable="true"
                         android:focusable="true" >
 
@@ -294,7 +316,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:src="@drawable/ic_mark_github"
-                            android:contentDescription="@string/follow_on_github" />
+                            android:contentDescription="@string/follow_on_github"
+                            android:importantForAccessibility="no"
+                            app:tint="?attr/colorOnSurfaceVariant" />
                     <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -336,7 +360,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:src="@drawable/ic_person_outline"
-                            android:contentDescription="@string/previous_maintainer_name" />
+                            android:contentDescription="@string/previous_maintainer_name"
+                            android:importantForAccessibility="no"
+                            app:tint="?attr/colorOnSurfaceVariant" />
                     <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -353,6 +379,7 @@
                         android:orientation="horizontal"
                         android:layout_gravity="center_vertical"
                         android:gravity="center_vertical"
+                        android:background="?attr/selectableItemBackground"
                         android:clickable="true"
                         android:focusable="true" >
 
@@ -360,7 +387,9 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:src="@drawable/ic_mark_github"
-                            android:contentDescription="@string/follow_on_github" />
+                            android:contentDescription="@string/follow_on_github"
+                            android:importantForAccessibility="no"
+                            app:tint="?attr/colorOnSurfaceVariant" />
                     <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
@@ -403,7 +432,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:contentDescription="@string/old_maintainer_name"
-                        android:src="@drawable/ic_person_outline" />
+                        android:src="@drawable/ic_person_outline"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -419,6 +450,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"                    android:minHeight="48dp"
                     android:layout_gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
@@ -428,7 +460,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:contentDescription="@string/follow_on_github"
-                        android:src="@drawable/ic_mark_github" />
+                        android:src="@drawable/ic_mark_github"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -472,7 +506,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:contentDescription="@string/author_name"
-                        android:src="@drawable/ic_person_outline" />
+                        android:src="@drawable/ic_person_outline"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -488,6 +524,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"                    android:minHeight="48dp"
                     android:layout_gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center_vertical"
@@ -497,7 +534,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:contentDescription="@string/follow_on_github"
-                        android:src="@drawable/ic_mark_github" />
+                        android:src="@drawable/ic_mark_github"
+                        android:importantForAccessibility="no"
+                        app:tint="?attr/colorOnSurfaceVariant" />
 
                     <TextView
                         android:layout_width="wrap_content"

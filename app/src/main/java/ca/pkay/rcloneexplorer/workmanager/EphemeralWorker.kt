@@ -471,14 +471,14 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         showFailNotification(notificationId, content)
     }
 
-    private fun retryAction(): PendingIntent? {
+    private fun retryAction(notificationId: Int): PendingIntent? {
         val type = inputData.getString(EPHEMERAL_TYPE)
         // These operations consume temporary inputs or can partially change source paths.
         if (type != Type.UPLOAD.name && type != Type.DOWNLOAD.name) return null
         if (inputData.getString(BATCH_MANIFEST) != null || inputData.getBoolean(DELETE_STAGED_UPLOAD, false)) {
             return null
         }
-        return SyncRestartAction.pendingIntent(mContext, id, inputData)
+        return SyncRestartAction.pendingIntent(mContext, id, inputData, notificationId)
     }
 
     private fun showCancelledNotification(notificationId: Int) {
@@ -490,7 +490,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             mTitle,
             mTitle,
             notificationId,
-            retryAction()
+            retryAction(notificationId)
         )
     }
 
@@ -548,7 +548,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             mTitle,
             text,
             notificationId,
-            retryAction()
+            retryAction(notificationId)
         )
     }
 
@@ -620,7 +620,19 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 if (endNotificationAlreadyPosted.get()) {
                     return
                 }
-                failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                val wifiOnly = mPreferences.getBoolean(mContext.getString(R.string.pref_key_wifi_only_transfers), false)
+                if (!wifiOnly) {
+                    return
+                }
+                if (intent.action == WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION) {
+                    val connected = intent.getBooleanExtra(WifiManager.EXTRA_NEW_STATE, true)
+                    if (!connected) {
+                        val connection = WifiConnectivitiyUtil.dataConnection(context.applicationContext)
+                        if (connection != WifiConnectivitiyUtil.Connection.CONNECTED) {
+                            failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                        }
+                    }
+                }
             }
         }
 

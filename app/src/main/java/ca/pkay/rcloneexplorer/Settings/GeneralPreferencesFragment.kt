@@ -9,6 +9,7 @@ import android.util.Log
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.preference.EditTextPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
@@ -140,7 +141,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun showClearCacheConfirmation(preference: Preference) {
-        AlertDialog.Builder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
             .setTitle(R.string.clear_cache_confirm_title)
             .setMessage(R.string.clear_cache_confirm_message)
             .setNegativeButton(R.string.cancel, null)
@@ -153,7 +154,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
     }
 
     private fun showCancelTransfersConfirmation() {
-        AlertDialog.Builder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
             .setTitle(R.string.cancel_all_transfers_confirm_title)
             .setMessage(R.string.cancel_all_transfers_confirm_message)
             .setNegativeButton(R.string.cancel, null)
@@ -170,7 +171,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
 
     private fun showThumbnailSizeDialog(preference: Preference) {
         //Todo: Migrate this to dedicated dialog
-        val builder = AlertDialog.Builder(requireContext())
+        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
 
         val thumbnailSizeEdit = EditText(context)
         thumbnailSizeEdit.inputType = InputType.TYPE_CLASS_NUMBER
@@ -216,9 +217,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             HashSet()
         )
 
-        val builder = AlertDialog.Builder(
-            requireContext()
-        )
+        val builder = MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
         builder.setTitle(R.string.app_shortcuts_settings_dialog_title)
 
         val rclone = Rclone(context)
@@ -247,18 +246,23 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         builder.setMultiChoiceItems(
             options,
             checkedItems
-        ) { _: DialogInterface?, which: Int, isChecked: Boolean ->
+        ) { dialog: DialogInterface?, which: Int, isChecked: Boolean ->
             if (userSelected.size >= 4 && isChecked) {
                 Toast.makeText(
                     requireContext(),
                     getString(R.string.app_shortcuts_max_toast),
                     Toast.LENGTH_SHORT).show()
-                //((AlertDialog)dialog).getListView().setItemChecked(which, false); This doesn't work
+                checkedItems[which] = false
+                (dialog as? AlertDialog)?.listView?.setItemChecked(which, false)
+                return@setMultiChoiceItems
             }
+            val remoteName = remotes[which].name
             if (isChecked) {
-                userSelected.add(options[which].toString())
+                if (!userSelected.contains(remoteName)) {
+                    userSelected.add(remoteName)
+                }
             } else {
-                userSelected.remove(options[which].toString())
+                userSelected.remove(remoteName)
             }
         }
 

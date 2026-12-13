@@ -17,7 +17,7 @@
         android:layout_height="match_parent"
         android:id="@+id/file_picker_list"
         android:clipToPadding="false"
-        android:paddingBottom="54dp"
+        android:paddingBottom="88dp"
         android:layout_gravity="center"
         app:layoutManager="LinearLayoutManager"
         tools:listitem="@layout/file_picker_item" />
