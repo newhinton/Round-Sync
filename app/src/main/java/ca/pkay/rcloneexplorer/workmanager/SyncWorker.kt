@@ -279,6 +279,8 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             try {
                 val reader = BufferedReader(InputStreamReader(localProcessReference.errorStream))
                 val iterator = reader.lineSequence().iterator()
+                var lastNotifyMs = 0L
+                val minNotifyIntervalMs = 500L
                 while(iterator.hasNext()) {
                     val line = iterator.next()
                     try {
@@ -297,15 +299,19 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                             ProcessRegistry.updateFromStatusObject(localProcessReference, title, statusObject)
                         }
 
-                        // Only update notification if we have content to show
+                        // Only update notification if we have content to show, throttled to match EphemeralWorker
                         if (statusObject.notificationContent.isNotEmpty()) {
-                            updateForegroundNotification(mNotificationManager.updateSyncNotification(
-                                title,
-                                statusObject.notificationContent,
-                                statusObject.notificationBigText,
-                                statusObject.notificationPercent,
-                                ongoingNotificationID
-                            ))
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifyMs >= minNotifyIntervalMs) {
+                                lastNotifyMs = now
+                                updateForegroundNotification(mNotificationManager.updateSyncNotification(
+                                    title,
+                                    statusObject.notificationContent,
+                                    statusObject.notificationBigText,
+                                    statusObject.notificationPercent,
+                                    ongoingNotificationID
+                                ))
+                            }
                         }
                     } catch (e: JSONException) {
                         FLog.e(TAG, "SyncService-Error: the offending line: $line")
@@ -370,9 +376,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         showFailNotification(notificationId, content)
     }
 
-    private fun retryAction(): PendingIntent? {
+    private fun retryAction(notificationId: Int): PendingIntent? {
         if (mTask.id == -1L) return null
-        return SyncRestartAction.pendingIntent(mContext, id, inputData)
+        return SyncRestartAction.pendingIntent(mContext, id, inputData, notificationId)
     }
 
     private fun showCancelledNotification(notificationId: Int) {
@@ -380,7 +386,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         mNotificationManager.showCancelledNotificationOrReport(
             mTitle,
             notificationId,
-            retryAction()
+            retryAction(notificationId)
         )
     }
 
@@ -452,7 +458,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             mTitle,
             text,
             notificationId,
-            retryAction()
+            retryAction(notificationId)
         )
     }
 
@@ -537,10 +543,18 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (endNotificationAlreadyPosted.get()) {
+                if (endNotificationAlreadyPosted.get() || !mTask.wifionly) {
                     return
                 }
-                failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                if (intent.action == WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION) {
+                    val connected = intent.getBooleanExtra(WifiManager.EXTRA_NEW_STATE, true)
+                    if (!connected) {
+                        val connection = WifiConnectivitiyUtil.dataConnection(context.applicationContext)
+                        if (connection != WifiConnectivitiyUtil.Connection.CONNECTED) {
+                            failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                        }
+                    }
+                }
             }
         }
 

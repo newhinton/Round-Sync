@@ -55,6 +55,43 @@ public class XmlAndHeaderSanitizationTest {
     }
 
     @Test
+    public void propFindStripsInvalidXmlControlCharacters() {
+        SafItem child = new SafItem() {
+            @Override public String getLink() { return "ctrl.txt"; }
+            @Override public String getLastModified() { return "Mon, 01 Jan 2024 00:00:00 GMT"; }
+            @Override public String getCreationDate() { return "2024-01-01T00:00:00Z"; }
+            @Override public String getContentLength() { return "1"; }
+            @Override public String getName() { return "bad\u0000\u0007\u000B\u001Fname\t\n.txt"; }
+            @Override public String getContentType() { return "text/plain"; }
+            @Override public boolean isCollection() { return false; }
+            @Override public String getETag() { return "etag\u0001"; }
+            @Override public String getStatus() { return "HTTP/1.1 200 OK"; }
+            @Override public long getLength() { return 1L; }
+            @Override public List<? extends SafItem> getChildren() { return Collections.emptyList(); }
+            @Override public Uri getUri() { return null; }
+        };
+
+        SafItem root = new SafItem() {
+            @Override public String getLink() { return ""; }
+            @Override public String getLastModified() { return "Mon, 01 Jan 2024 00:00:00 GMT"; }
+            @Override public String getCreationDate() { return "2024-01-01T00:00:00Z"; }
+            @Override public String getContentLength() { return "0"; }
+            @Override public String getName() { return "root"; }
+            @Override public String getContentType() { return "inode/directory"; }
+            @Override public boolean isCollection() { return true; }
+            @Override public String getETag() { return ""; }
+            @Override public String getStatus() { return "HTTP/1.1 200 OK"; }
+            @Override public long getLength() { return 0L; }
+            @Override public List<? extends SafItem> getChildren() { return Collections.singletonList(child); }
+            @Override public Uri getUri() { return null; }
+        };
+
+        String xml = new XmlResponseSerialization().propFindSerialize(root, "http://127.0.0.1:12345/", 1);
+        assertTrue(xml.contains("<D:displayname>badname\t\n.txt</D:displayname>"));
+        assertTrue(xml.contains("<D:getetag>etag</D:getetag>"));
+    }
+
+    @Test
     public void sanitizeContentTypeRejectsCrlfAndInvalidMimeTypes() {
         assertEquals("application/octet-stream", SafDAVServer.sanitizeContentType(null));
         assertEquals("application/octet-stream", SafDAVServer.sanitizeContentType(""));

@@ -37,23 +37,22 @@ class UpdateWorker (private var mContext: Context, workerParams: WorkerParameter
             return Result.success()
         }
 
-        // if we have a new version stored in the preference, only show a notification
-        if(isNewerVersion(BuildConfig.VERSION_NAME, lastFoundVersion)) {
-            notifyIfRequired()
-            // If the last found version is ignored, still do the check
-            if (ignoredVersion != lastFoundVersion) {
-                return Result.success()
-            }
-        } else {
+        if (!isNewerVersion(BuildConfig.VERSION_NAME, lastFoundVersion)) {
             // Clear cached tags for an installed/older release, including v-prefixed
             // tags and legacy beta names, before checking GitHub again.
             setFoundVersion(BuildConfig.VERSION_NAME)
         }
 
+        var checkedOnline = false
         try {
-            checkGithubReleases()
+            checkedOnline = checkGithubReleases()
         } catch (e: Exception) {
             Log.e(tag(), "Error: ${e.message}")
+        }
+
+        // Fall back to cached lastFoundVersion only when the network check did not succeed.
+        if (!checkedOnline && isNewerVersion(BuildConfig.VERSION_NAME, lastFoundVersion)) {
+            notifyIfRequired()
         }
 
         // Indicate whether the work finished successfully with the Result
@@ -123,18 +122,18 @@ class UpdateWorker (private var mContext: Context, workerParams: WorkerParameter
      * compares numeric version prefixes. Inlined to replace the AppUpdateChecker
      * library (flagged NonFreeNet by the FOSS scan).
      */
-    private suspend fun checkGithubReleases() = withContext(Dispatchers.IO) {
+    private suspend fun checkGithubReleases(): Boolean = withContext(Dispatchers.IO) {
         val request = latestReleaseRequest()
 
         OkHttpClient().newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 Log.e(tag(), "Release API returned HTTP ${response.code}")
-                return@withContext
+                return@withContext false
             }
             val latestRelease = parseLatestRelease(response.body?.string())
             if (latestRelease == null) {
                 Log.e(tag(), "Latest release API returned an empty or malformed response")
-                return@withContext
+                return@withContext false
             }
             val tagName = latestRelease.tagName
             if (isNewerVersion(BuildConfig.VERSION_NAME, tagName)) {
@@ -145,6 +144,7 @@ class UpdateWorker (private var mContext: Context, workerParams: WorkerParameter
             } else {
                 setFoundVersion(BuildConfig.VERSION_NAME)
             }
+            true
         }
     }
 

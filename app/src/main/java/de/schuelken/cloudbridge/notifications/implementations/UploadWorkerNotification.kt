@@ -24,9 +24,9 @@ class UploadWorkerNotification(var context: Context) : WorkerNotification(contex
     override val channel_failed_title = string(R.string.upload_service_failed_notification_title)
     override val channel_failed_description = string(R.string.upload_service_failed_notification_description)
 
-    override val PERSISTENT_NOTIFICATION_ID = 90
+    override val PERSISTENT_NOTIFICATION_ID = 94
 
-    override val SUMMARY_ID = 91
+    override val SUMMARY_ID = 95
 
     override fun generateSuccessMessage(statusObject: StatusObject, fileItem: FileItem): String {
         val transfers = statusObject.getTotalTransfers()

@@ -112,11 +112,16 @@ public class SafDAVServer extends NanoHTTPD {
         return sb.toString();
     }
 
+    private static Response closeConnection(Response response) {
+        response.closeConnection(true);
+        return response;
+    }
+
     @Override
     public Response serve(IHTTPSession session) {
         if (!checkAuthorization(session)) {
             Log.e(TAG, "serve: request not (correctly) authenticated");
-            return newFixedLengthResponse(Response.Status.UNAUTHORIZED, null, null);
+            return closeConnection(newFixedLengthResponse(Response.Status.UNAUTHORIZED, null, null));
         }
         switch (session.getMethod()) {
             // reading methods
@@ -157,66 +162,90 @@ public class SafDAVServer extends NanoHTTPD {
     }
 
     private Response badRequest(String signature) {
-        Log.d(TAG, signature + ": 400 Bad Request");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 400 Bad Request");
+        }
         return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/html", "<!doctype html><html><body><h1>BAD REQEST</h1></body></html>");
     }
 
     private Response notFound(String signature) {
-        Log.d(TAG, signature + ": 404 Not Found");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 404 Not Found");
+        }
         return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not Found");
     }
 
     private Response forbidden(String signature) {
-        Log.d(TAG, signature + ": 403 Forbidden");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 403 Forbidden");
+        }
         return newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain", "Forbidden");
     }
 
     private Response notAllowed(String signature) {
-        Log.d(TAG, signature + ": 405 Not Allowed");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 405 Not Allowed");
+        }
         return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, null, null);
     }
 
     private Response conflict(String signature) {
-        Log.d(TAG, signature + ": 409 Conflict");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 409 Conflict");
+        }
         return newFixedLengthResponse(Response.Status.CONFLICT, null, null);
     }
 
     private Response preconditionFailed(String signature) {
-        Log.d(TAG, signature + ": 412 Precondition Failed");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 412 Precondition Failed");
+        }
         return newFixedLengthResponse(Response.Status.PRECONDITION_FAILED, null, null);
     }
 
     private Response ok(String message, String signature) {
-        Log.d(TAG, signature + ": 200 Ok");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 200 Ok");
+        }
         return newFixedLengthResponse(message);
     }
 
     private Response okXml(String message, String signature) {
-        Log.d(TAG, signature + ": 207 Multi-Status");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 207 Multi-Status");
+        }
         return newFixedLengthResponse(Response.Status.MULTI_STATUS, "text/xml", message);
     }
 
     private Response created(String signature) {
-        Log.d(TAG, signature + ": 201 Created");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 201 Created");
+        }
         return newFixedLengthResponse(Response.Status.CREATED, null, null);
     }
 
     private Response noContent(String signature) {
-        Log.d(TAG, signature + ": 204 No Content");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 204 No Content");
+        }
         return newFixedLengthResponse(Response.Status.NO_CONTENT, null, null);
     }
 
     private Response internalError(String signature) {
-        Log.d(TAG, signature + ": 500 Internal Server Error");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 500 Internal Server Error");
+        }
         return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Internal Error");
     }
 
     private Response notImplementedResponse(IHTTPSession session, String signature) {
         // Don't dump headers: they may include the local WebDAV Authorization credential.
-        Log.e(TAG, signature + ": Request { method " + session.getMethod()
-                + ", uri: " + session.getUri() + " }");
-        Log.e(TAG, signature + ": not implemented", new Exception("Stack Trace"));
-        return null;
+        if (BuildConfig.DEBUG) {
+            Log.e(TAG, signature + ": Request { method " + session.getMethod()
+                    + ", uri: " + session.getUri() + " }");
+            Log.e(TAG, signature + ": not implemented", new Exception("Stack Trace"));
+        }
+        return newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented");
     }
 
     /**
@@ -231,23 +260,28 @@ public class SafDAVServer extends NanoHTTPD {
             return notFound("onGet");
         }
         SafItem file;
+        InputStream stream;
         try {
             file = itemAccess.readMeta(uri);
+            stream = itemAccess.readFile(file);
         } catch (ItemNotFoundException e) {
             return notFound("onGet");
+        } catch (SafException e) {
+            return internalError("onGet");
         }
-        InputStream stream = itemAccess.readFile(file);
         if (null != stream) {
-            return newFixedLengthResponse(Response.Status.OK, sanitizeContentType(file.getContentType()),
-                    stream, file.getLength());
+            String contentType = sanitizeContentType(file.getContentType());
+            long length = file.getLength();
+            if (length < 0) {
+                return newChunkedResponse(Response.Status.OK, contentType, stream);
+            }
+            return newFixedLengthResponse(Response.Status.OK, contentType, stream, length);
         }
         return badRequest("onGet");
     }
 
     private Response closeBadRequest() {
-        Response response = badRequest("onPropFind");
-        response.closeConnection(true);
-        return response;
+        return closeConnection(badRequest("onPropFind"));
     }
 
     protected Response onPropFind(IHTTPSession session) {
@@ -272,12 +306,16 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             depth = Integer.parseInt(hDepth);
         } catch (NumberFormatException e) {
-            Log.w(TAG, "Invalid depth header, assuming `1´");
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Invalid depth header, assuming `1´");
+            }
             depth = 1;
         }
 
         String path = session.getUri();
-        Log.d(TAG, "onPropFind: PROPFIND " + path);
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "onPropFind: PROPFIND " + path);
+        }
 
         SafItem directory;
         if ("/".equals(path)) {
@@ -304,7 +342,9 @@ public class SafDAVServer extends NanoHTTPD {
 
     protected Response onMkCol(IHTTPSession session) {
         String path = session.getUri();
-        Log.d(TAG, "onMkCol: MKCOL " + path);
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "onMkCol: MKCOL " + path);
+        }
         Uri uri;
         try {
             uri = paths.getUriByMappedPath(path);
@@ -325,7 +365,9 @@ public class SafDAVServer extends NanoHTTPD {
 
     protected Response onDelete(IHTTPSession session) {
         String path = session.getUri();
-        Log.d(TAG, "onDelete: DELETE " + path);
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "onDelete: DELETE " + path);
+        }
         Uri uri;
         try {
             uri = paths.getUriByMappedPath(path);
@@ -346,16 +388,18 @@ public class SafDAVServer extends NanoHTTPD {
         String path = session.getUri();
         String mime = session.getHeaders().get("content-type");
         String lengthValue = session.getHeaders().get("content-length");
-        Log.d(TAG, "onPut: PUT " + path + "; " + mime + "; " + lengthValue + " byte");
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "onPut: PUT " + path + "; " + mime + "; " + lengthValue + " byte");
+        }
         InputStream is = session.getInputStream();
         long length;
         try {
             length = Long.parseLong(lengthValue);
         } catch (NumberFormatException e) {
-            return badRequest("onPut");
+            return closeConnection(badRequest("onPut"));
         }
         if (length < 0) {
-            return badRequest("onPut");
+            return closeConnection(badRequest("onPut"));
         }
         if (null == mime) {
             mime = DEFAULT_MIME_TYPE;
@@ -365,25 +409,28 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             uri = paths.getUriByMappedPath(path);
         } catch (ItemNotFoundException e) {
-            return forbidden("onPut");
+            return closeConnection(forbidden("onPut"));
         }
 
         SafItem item;
         String etag;
         try {
             String name = path.substring(path.lastIndexOf('/') + 1);
+            boolean existed = false;
             try {
                 item = itemAccess.readMeta(uri);
-                itemAccess.writeFile(item.getUri(), is, length);
+                existed = true;
             } catch (ItemNotFoundException e) {
+                item = null;
+            }
+            if (existed) {
+                itemAccess.writeFile(item.getUri(), is, length);
+                item = itemAccess.readMeta(uri);
+            } else {
                 item = itemAccess.createFile(uri, name, mime, is, length);
-                etag = "\"" + sanitizeHeaderToken(item.getETag()) + "\"";
-                Response response = created("onPut");
-                response.addHeader("etag", etag);
-                return response;
             }
         } catch (SafException e) {
-            return internalError("onPut");
+            return closeConnection(internalError("onPut"));
         }
         etag = "\"" + sanitizeHeaderToken(item.getETag()) + "\"";
         Response response = created("onPut");
@@ -416,6 +463,10 @@ public class SafDAVServer extends NanoHTTPD {
             return forbidden("onMove");
         }
 
+        if (src.equals(dst)) {
+            return forbidden("onMove");
+        }
+
         boolean exists = true;
         try {
             itemAccess.readMeta(dst);
@@ -426,7 +477,27 @@ public class SafDAVServer extends NanoHTTPD {
             return preconditionFailed("onMove");
         }
 
-        itemAccess.moveItem(src, dst);
+        if (exists) {
+            try {
+                itemAccess.deleteItem(dst);
+            } catch (ItemNotFoundException ignored) {
+                exists = false;
+            } catch (SecurityException | IllegalStateException e) {
+                return forbidden("onMove");
+            } catch (SafException e) {
+                return internalError("onMove");
+            }
+        }
+
+        try {
+            itemAccess.moveItem(src, dst);
+        } catch (ItemNotFoundException e) {
+            return notFound("onMove");
+        } catch (SecurityException | IllegalStateException e) {
+            return forbidden("onMove");
+        } catch (SafException e) {
+            return internalError("onMove");
+        }
 
         if (exists) {
             return noContent("onMove");

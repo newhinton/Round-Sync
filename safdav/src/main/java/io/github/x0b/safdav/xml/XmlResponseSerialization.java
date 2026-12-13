@@ -51,20 +51,20 @@ public class XmlResponseSerialization {
     private void writeCollection(StringBuilder sb, SafItem child, int depth, String baseUrl, boolean flattenUrl){
         timings.addSplit("writing collection");
         sb.append("<D:response><D:href>")
-                .append(baseUrl)
-                .append(flattenUrl ? "" : child.getLink())
+                .append(xmlEscape(baseUrl))
+                .append(flattenUrl ? "" : xmlEscape(child.getLink()))
                 .append("</D:href><D:propstat><D:status>")
-                .append(child.getStatus())
+                .append(xmlEscape(child.getStatus()))
                 .append("</D:status><D:prop><D:getcontenttype/><D:getlastmodified>")
-                .append(child.getLastModified())
+                .append(xmlEscape(child.getLastModified()))
                 .append("</D:getlastmodified><D:lockdiscovery/><D:ishidden>0</D:ishidden>")
                 // Add Lock states if supportable
                 .append("<D:getetag/><D:displayname>")
                 .append(xmlEscape(child.getName()))
                 .append("</D:displayname><D:getcontentlanguage/><D:getcontentlength>")
-                .append(child.getContentLength())
+                .append(xmlEscape(child.getContentLength()))
                 .append("</D:getcontentlength><D:iscollection>1</D:iscollection><D:creationdate>")
-                .append(child.getCreationDate())
+                .append(xmlEscape(child.getCreationDate()))
                 .append("</D:creationdate><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>");
         if(depth >= 1 && child.isCollection()){
             timings.addSplit("writing child");
@@ -77,8 +77,8 @@ public class XmlResponseSerialization {
     private void writeElement(StringBuilder sb, SafItem child, String baseUrl, boolean flattenUrl){
         timings.addSplit("start:child");
         sb.append("<D:response><D:href>")
-                .append(baseUrl)
-                .append(flattenUrl ? "" : timed(child.getLink()))
+                .append(xmlEscape(baseUrl))
+                .append(flattenUrl ? "" : timed(xmlEscape(child.getLink())))
                 .append("</D:href><D:propstat><D:status>")
                 .append(timed(xmlEscape(child.getStatus())))
                 .append("</D:status><D:prop><D:getcontenttype>")
@@ -107,13 +107,17 @@ public class XmlResponseSerialization {
         StringBuilder escaped = new StringBuilder(input.length());
         character:
         for(int j = 0; j < input.length(); j++){
+            char c = inputStr[j];
+            if (c <= 0x08 || c == 0x0B || c == 0x0C || (c >= 0x0E && c <= 0x1F)) {
+                continue;
+            }
             for(int i = 0; i < problems.length; i++){
-                if(inputStr[j] == problems[i]){
+                if(c == problems[i]){
                     escaped.append(escapeEntities[i]);
                     continue character;
                 }
             }
-            escaped.append(inputStr[j]);
+            escaped.append(c);
         }
         return escaped.toString();
     }

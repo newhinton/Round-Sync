@@ -59,8 +59,8 @@ object SessionGuardianScheduler {
     @JvmStatic
     fun isScheduled(context: Context): Boolean {
         val workInfos = WorkManager.getInstance(context)
-            .getWorkInfosByTagLiveData(WORK_NAME)
-            .getOrAwait()
+            .getWorkInfosByTag(WORK_NAME)
+            .get()
         return workInfos.isNotEmpty()
     }
 }

@@ -8,12 +8,14 @@ import android.os.Build;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import androidx.documentfile.provider.DocumentFile;
+import io.github.x0b.safdav.BuildConfig;
 import io.github.x0b.safdav.file.FileAccessError;
 import io.github.x0b.safdav.file.ItemAccess;
 import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
 import io.github.x0b.safdav.file.SafException;
 
+import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -47,10 +49,20 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             Uri fileUri = DocumentsContract.createDocument(context.getContentResolver(), parentUri,
                     mimeType, getDisplayName(uri));
             if (fileUri == null) {
-                Log.w(TAG, "SAF provider failed to create document: " + uri);
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "SAF provider failed to create document: " + uri);
+                }
                 throw new FileAccessError();
             }
-            writeFile(fileUri, content, len);
+            try {
+                writeFile(fileUri, content, len);
+            } catch (RuntimeException e) {
+                try {
+                    DocumentsContract.deleteDocument(context.getContentResolver(), fileUri);
+                } catch (Exception ignored) {
+                }
+                throw e;
+            }
             //return sfa.readMeta(fileUri);
             return readMeta(uri);
         } catch (FileNotFoundException e) {
@@ -64,8 +76,11 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             readMeta(uri);
         } catch (ItemNotFoundException e) {
             try {
-                DocumentsContract.createDocument(context.getContentResolver(), getParent(uri),
+                Uri created = DocumentsContract.createDocument(context.getContentResolver(), getParent(uri),
                         DocumentsContract.Document.MIME_TYPE_DIR, getDisplayName(uri));
+                if (created == null) {
+                    throw new FileAccessError();
+                }
             } catch (FileNotFoundException en) {
                 throw new ItemNotFoundException(en);
             }
@@ -77,7 +92,10 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     @Override
     public void deleteItem(Uri uri) {
         try {
-            DocumentsContract.deleteDocument(context.getContentResolver(), buildHierarchicalDocumentsUri(uri));
+            boolean deleted = DocumentsContract.deleteDocument(context.getContentResolver(), buildHierarchicalDocumentsUri(uri));
+            if (!deleted) {
+                throw new FileAccessError();
+            }
         } catch (FileNotFoundException e) {
             throw new ItemNotFoundException(e);
         }
@@ -99,10 +117,22 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            ContentResolver resolver = context.getContentResolver();
             try {
-                DocumentsContract.moveDocument(context.getContentResolver(), srcUri, srcParentUri, dstParentUri);
+                Uri moved = DocumentsContract.moveDocument(resolver, srcUri, srcParentUri, dstParentUri);
+                if (moved == null) {
+                    throw new FileAccessError();
+                }
+                String srcName = getDisplayName(srcStubUri);
+                String targetName = getDisplayName(targetStubUri);
+                if (!srcName.equals(targetName)) {
+                    Uri renamed = DocumentsContract.renameDocument(resolver, moved, targetName);
+                    if (renamed == null) {
+                        throw new FileAccessError();
+                    }
+                }
             } catch (FileNotFoundException e) {
-                throw new ItemNotFoundException();
+                throw new ItemNotFoundException(e);
             }
         } else {
             sfa.moveItem(srcStubUri, targetStubUri);
@@ -113,9 +143,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     public void renameItem(Uri item, Uri target) {
         Uri documentUri = buildHierarchicalDocumentsUri(item);
         try {
-            DocumentsContract.renameDocument(context.getContentResolver(), documentUri, getDisplayName(target));
+            Uri renamed = DocumentsContract.renameDocument(context.getContentResolver(), documentUri, getDisplayName(target));
+            if (renamed == null) {
+                throw new FileAccessError();
+            }
         } catch (FileNotFoundException e) {
-            throw new ItemNotFoundException();
+            throw new ItemNotFoundException(e);
         }
     }
 
@@ -133,7 +166,9 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 DocumentsContract.Document.COLUMN_SIZE
         }, null, null, null)) {
             if (null == cursor) {
-                Log.w(TAG, "SAF provider returned null cursor for " + childDocsUri);
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "SAF provider returned null cursor for " + childDocsUri);
+                }
                 throw new FileAccessError();
             }
             while (cursor.moveToNext()) {
@@ -146,12 +181,13 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 } else if (mimeType == null) {
                     mimeType = "application/octet-stream";
                 }
+                long size = cursor.isNull(4) ? -1L : cursor.getLong(4);
                 SafFastItem item = new SafFastItem(
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
                         cursor.getString(1),
                         mimeType,
                         cursor.getLong(3),
-                        cursor.getLong(4),
+                        size,
                         isDirectory
                 );
                 results.add(item);
@@ -159,7 +195,9 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         } catch (SafException e) {
             throw e;
         } catch (Exception e) {
-            Log.w("DocumentsContractAccess", "Failed query: " + e);
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Failed query: " + e);
+            }
             throw new FileAccessError(e);
         }
         return results;
@@ -202,12 +240,13 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     Uri childUri = DocumentsContract.buildDocumentUriUsingTree(buildHierarchicalDocumentsUri(uri), documentId);
                     childItems = list(childUri);
                 }
+                long size = cursor.isNull(4) ? -1L : cursor.getLong(4);
                 return new SafFastItem(
                         DocumentsContract.buildDocumentUriUsingTree(buildHierarchicalDocumentsUri(uri), documentId),
                         cursor.getString(1),
                         mimeType,
                         cursor.getLong(3),
-                        cursor.getLong(4),
+                        size,
                         isDirectory,
                         childItems
                 );
@@ -215,7 +254,9 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         } catch (IllegalArgumentException e) {
             throw new ItemNotFoundException(e);
         } catch (Exception e) {
-            Log.w("DocumentsContractAccess", "Failed query: " + e);
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Failed query: " + e);
+            }
             throw new FileAccessError(e);
         }
         throw new ItemNotFoundException();
@@ -247,7 +288,10 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             if (os == null) {
                 throw new FileAccessError();
             }
-            copyBounded(stream, os, len);
+            long written = copyBounded(stream, os, len);
+            if (written != len) {
+                throw new FileAccessError(new EOFException("Short read: expected " + len + ", got " + written));
+            }
             os.flush();
         } catch (FileNotFoundException e) {
             throw new ItemNotFoundException(e);
@@ -295,12 +339,15 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     private Uri buildHierarchicalDocumentsUri(Uri uri, boolean buildParent) {
         if (!ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
             if (buildParent) {
-                DocumentFile doc = DocumentFile.fromTreeUri(context, uri);
-                DocumentFile parent = doc != null ? doc.getParentFile() : null;
-                if (parent == null) {
+                List<String> segments = uri.getPathSegments();
+                if (segments == null || segments.size() <= 2) {
                     throw new ItemNotFoundException();
                 }
-                return parent.getUri();
+                Uri.Builder parentBuilder = uri.buildUpon().path(null);
+                for (int i = 0; i < segments.size() - 1; i++) {
+                    parentBuilder.appendPath(segments.get(i));
+                }
+                return treeWalkCompat(parentBuilder.build());
             } else {
                 // This is a thirdparty provider. No assumptions regarding URL
                 // structure are possible. Instead, follow documented semantics.
@@ -339,7 +386,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             displayName = segments.get(segments.size() - 1);
         }
 
-        if (displayName.lastIndexOf('/') == displayName.length() - 1) {
+        if (displayName.endsWith("/")) {
             displayName = displayName.substring(0, displayName.length() - 1);
         }
 

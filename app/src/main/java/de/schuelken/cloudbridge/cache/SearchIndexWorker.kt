@@ -28,7 +28,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.abs
 
 class SearchIndexWorker(
     appContext: Context,
@@ -51,7 +50,7 @@ class SearchIndexWorker(
         val taskKey = taskKeyFor(remoteName)
         val processTitle = applicationContext.getString(R.string.search_index_process_title, displayName)
         val preparingText = applicationContext.getString(R.string.search_index_preparing)
-        val notificationId = NOTIFICATION_ID_BASE + (abs(remoteName.hashCode()) % 10000)
+        val notificationId = NOTIFICATION_ID_BASE + ((remoteName.hashCode() and 0x7fffffff) % 10000)
 
         ensureNotificationChannel()
         val statusHelper = StatusObject(applicationContext)
@@ -73,6 +72,7 @@ class SearchIndexWorker(
             "",
             emptyList()
         )
+        var inForeground = false
         try {
             setForeground(
                 createForegroundInfo(
@@ -84,7 +84,9 @@ class SearchIndexWorker(
                     indeterminate = true
                 )
             )
+            inForeground = true
         } catch (_: Exception) {
+            inForeground = false
         }
 
         try {
@@ -167,7 +169,7 @@ class SearchIndexWorker(
                     )
 
                     val now = System.currentTimeMillis()
-                    if (now - lastNotifyMs >= 500L) {
+                    if (inForeground && now - lastNotifyMs >= 500L) {
                         lastNotifyMs = now
                         setForegroundAsync(
                             createForegroundInfo(
@@ -219,7 +221,7 @@ class SearchIndexWorker(
                     details
                 )
                 val now = System.currentTimeMillis()
-                if (written == total || now - lastNotifyMs >= 500L) {
+                if (inForeground && (written == total || now - lastNotifyMs >= 500L)) {
                     lastNotifyMs = now
                     setForegroundAsync(
                         createForegroundInfo(

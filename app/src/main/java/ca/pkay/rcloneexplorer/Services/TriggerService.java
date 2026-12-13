@@ -12,7 +12,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.IBinder;
-import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -141,19 +140,20 @@ public class TriggerService extends Service {
         am.cancel(getIntent(triggerID));
     }
 
-    private void startTask(Trigger trigger){
-        boolean skipBecauseOfWeekday;
+    public static boolean shouldRunToday(Trigger trigger) {
         //account for monday beeing 1 and sunday beeing 0. Therefor we need to offset by 2
-        int day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)-2;
+        int day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2;
 
         //check for sundays. Calendar starts with sunday.
-        if(day==-1){
-            skipBecauseOfWeekday = !trigger.isEnabledAtDay(6);
-        }else{
-            skipBecauseOfWeekday = !trigger.isEnabledAtDay(day);
+        if (day == -1) {
+            return trigger.isEnabledAtDay(6);
+        } else {
+            return trigger.isEnabledAtDay(day);
         }
+    }
 
-        if(skipBecauseOfWeekday){
+    private void startTask(Trigger trigger){
+        if (!shouldRunToday(trigger)) {
             return;
         }
 
@@ -174,7 +174,17 @@ public class TriggerService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         createNotification();
+        if (intent == null || !TRIGGER_RECIEVE.equals(intent.getAction())) {
+            stopForeground(true);
+            stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
         long id = intent.getLongExtra(TRIGGER_ID, -1);
+        if (id == -1) {
+            stopForeground(true);
+            stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
         this.dbHandler = new DatabaseHandler(getBaseContext());
         this.context = getBaseContext();
         Trigger t = dbHandler.getTrigger(id);
@@ -182,12 +192,14 @@ public class TriggerService extends Service {
         // this can happen if the trigger was scheduled, but then deleted.
         if(t == null) {
             stopForeground(true);
+            stopSelf(startId);
             return Service.START_NOT_STICKY;
         }
 
         startTask(t);
         queueSingleTrigger(t);
         stopForeground(true);
+        stopSelf(startId);
         return Service.START_NOT_STICKY;
     }
 
