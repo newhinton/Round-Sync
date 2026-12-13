@@ -27,7 +27,6 @@
                 android:padding="24dp"
                 android:singleLine="false"
                 android:text="@string/taskfragment_no_tasks_warning"
-                android:lines="3"
                 android:textAlignment="center"
                 android:textSize="20sp" />
 

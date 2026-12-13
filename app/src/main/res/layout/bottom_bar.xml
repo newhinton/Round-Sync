@@ -15,7 +15,8 @@
     <com.google.android.material.card.MaterialCardView
         style="@style/FileListBottomBars"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:theme="@style/FileListBottomBars"
         app:cardCornerRadius="@dimen/cardCornerRadius"
         app:cardElevation="2dp"
@@ -23,7 +24,9 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <Space
@@ -37,6 +40,7 @@
                 android:layout_height="wrap_content"
                 android:minWidth="48dp"
                 android:minHeight="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center_horizontal"
@@ -46,8 +50,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:contentDescription="@string/download"
+                    android:importantForAccessibility="no"
                     android:paddingTop="6dp"
-                    android:src="@drawable/ic_file_download" />
+                    android:src="@drawable/ic_file_download"
+                    app:tint="?attr/colorOnTertiary" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -80,8 +86,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:contentDescription="@string/move"
+                    android:importantForAccessibility="no"
                     android:paddingTop="6dp"
-                    android:src="@drawable/ic_folder_move" />
+                    android:src="@drawable/ic_folder_move"
+                    app:tint="?attr/colorOnTertiary" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -114,8 +122,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:contentDescription="@string/rename"
+                    android:importantForAccessibility="no"
                     android:paddingTop="6dp"
-                    android:src="@drawable/ic_edit" />
+                    android:src="@drawable/ic_edit"
+                    app:tint="?attr/colorOnTertiary" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -148,8 +158,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:contentDescription="@string/delete"
+                    android:importantForAccessibility="no"
                     android:paddingTop="6dp"
-                    android:src="@drawable/ic_delete" />
+                    android:src="@drawable/ic_delete"
+                    app:tint="?attr/colorOnTertiary" />
 
                 <TextView
                     android:layout_width="wrap_content"
