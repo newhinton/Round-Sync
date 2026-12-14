@@ -306,16 +306,34 @@ public class OauthHelper {
             }
         }
 
+        @Nullable
+        private static android.app.Activity findActivity(@Nullable Context ctx) {
+            Context current = ctx;
+            while (current instanceof android.content.ContextWrapper) {
+                if (current instanceof android.app.Activity) {
+                    return (android.app.Activity) current;
+                }
+                current = ((android.content.ContextWrapper) current).getBaseContext();
+            }
+            return null;
+        }
+
         private void showTwoFactorDialog() {
-            androidx.appcompat.app.AlertDialog.Builder builder = 
-                new androidx.appcompat.app.AlertDialog.Builder(context);
+            android.app.Activity activity = findActivity(context);
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                twoFactorCode = "";
+                latch.countDown();
+                return;
+            }
+            com.google.android.material.dialog.MaterialAlertDialogBuilder builder =
+                new com.google.android.material.dialog.MaterialAlertDialogBuilder(context);
             builder.setTitle(context.getString(R.string.internxt_2fa_title));
             builder.setMessage(context.getString(R.string.internxt_2fa_message));
 
             final android.widget.EditText input = new android.widget.EditText(context);
             input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             input.setHint("6-digit code");
-            
+
             android.widget.LinearLayout layout = new android.widget.LinearLayout(context);
             layout.setOrientation(android.widget.LinearLayout.VERTICAL);
             int padding = (int) (16 * context.getResources().getDisplayMetrics().density);
@@ -327,14 +345,20 @@ public class OauthHelper {
                 twoFactorCode = input.getText().toString().trim();
                 latch.countDown();
             });
-            
+
             builder.setNegativeButton("Cancel", (dialog, which) -> {
                 twoFactorCode = "";
                 latch.countDown();
             });
-            
+
             builder.setCancelable(false);
-            builder.show();
+            try {
+                builder.show();
+            } catch (RuntimeException e) {
+                FLog.e(TAG, "Failed to show Internxt 2FA dialog", e);
+                twoFactorCode = "";
+                latch.countDown();
+            }
         }
 
         @Override
