@@ -65,7 +65,8 @@ jobs:
         id: prep
         env:
           CHANGED_FILES: ${{ needs.string-change-verification.outputs.files }}
-          PR_COMMITS: ${{ github.event.pull_request.commits }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -83,11 +84,14 @@ jobs:
             echo "Invalid translation path: $SINGLE_FILE" >&2
             exit 1
           fi
-          COMMIT_COUNT="${PR_COMMITS:-1}"
-          if ! printf '%s\n' "$COMMIT_COUNT" | grep -Eq '^[0-9]+$' || [ "$COMMIT_COUNT" -lt 1 ]; then
-            COMMIT_COUNT=1
+          if [ -n "$BASE_SHA" ]; then
+            BASE_REF="$BASE_SHA"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="$BEFORE_SHA"
+          else
+            BASE_REF="HEAD~1"
           fi
-          TRANSLATIONS=$(./scripts/generateFilelist.sh "$COMMIT_COUNT" "$SINGLE_FILE")
+          TRANSLATIONS=$(./scripts/generateFilelist.sh "$BASE_REF" "$SINGLE_FILE")
           DELIM="EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           {
             echo "TRANSLATIONS<<$DELIM"
