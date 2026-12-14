@@ -22,15 +22,15 @@
 ![CloudBridge: Your files. Your connections. Powered by rclone for Android.](fastlane/metadata/android/en-US/images/featureGraphic.jpg)
 
 > [!NOTE]
-> **Google Play Closed Testing and F-Droid**
+> **Help test CloudBridge on Google Play**
 >
-> CloudBridge is currently in **Google Play Closed Testing** (Google requires 12 testers opted in for 14 days before unlocking the public Play Store listing). To install and test it:
+> Use the same Google account in your browser and the Play Store. If you joined the group for RunFlow, start at step 2.
 >
-> 1. Join the [CloudBridge testing group](https://groups.google.com/g/thies2005).
-> 2. Open the [Google Play opt-in page](https://play.google.com/apps/testing/de.schuelken.cloudbridge) and click **Become a tester**.
-> 3. Install from [Google Play](https://play.google.com/store/apps/details?id=de.schuelken.cloudbridge), keep it installed for 14 days, and [report bugs or feedback](https://github.com/thies2005/CloudBridge/issues).
+> 1. [Join the shared testing group](https://groups.google.com/g/thies2005).
+> 2. [Open the CloudBridge test page](https://play.google.com/apps/testing/de.schuelken.cloudbridge) and select **Become a tester**.
+> 3. [Install CloudBridge from Google Play](https://play.google.com/store/apps/details?id=de.schuelken.cloudbridge).
 >
-> Use the same Google account for the group, the opt-in page, and the Play Store app on your Android device (if you use multiple Google accounts in your browser, open the opt-in link in an Incognito tab). Joining the group alone does not install the app.
+> Please stay opted in for at least 14 days and [share feedback](https://github.com/thies2005/CloudBridge/issues).
 >
 > F-Droid submission: [in review](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/56366); not listed yet. [Progress and publishing steps](docs/FDROID.md).
 
