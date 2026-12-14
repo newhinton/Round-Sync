@@ -20,6 +20,7 @@ public class ContributorActivity extends AppCompatActivity {
             setContentView(R.layout.activity_contributors);
         } catch (Exception e) {
             MarkdownView.closeOnMissingWebView(this, e);
+            return;
         }
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);

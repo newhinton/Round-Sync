@@ -128,18 +128,6 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         swipeRefreshLayout = view.findViewById(R.id.swipe_refresh_layout);
         swipeRefreshLayout.setOnRefreshListener(this);
 
-        if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet & savedInstanceState == null) {
-            showSFTPgoToDialog();
-        } else {
-            if (directoryObject.isDirectoryContentEmpty()) {
-                swipeRefreshLayout.setRefreshing(true);
-                fetchDirectoryTask = new FetchDirectoryContent().execute();
-                swipeRefreshLayout.setRefreshing(true);
-            } else {
-                recyclerViewAdapter.newData(directoryObject.getDirectoryContent());
-            }
-        }
-
         isDarkTheme = ActivityHelper.isDarkTheme(this.getActivity());
 
         RecyclerView recyclerView = view.findViewById(R.id.recycler_view);
@@ -152,14 +140,22 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         recyclerViewAdapter.setMoveMode(true);
         recyclerViewAdapter.setCanSelect(false);
 
+        if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet & savedInstanceState == null) {
+            showSFTPgoToDialog();
+        } else {
+            if (directoryObject.isDirectoryContentEmpty()) {
+                swipeRefreshLayout.setRefreshing(true);
+                fetchDirectoryTask = new FetchDirectoryContent().execute();
+            } else {
+                recyclerViewAdapter.newData(directoryObject.getDirectoryContent());
+            }
+        }
+
         breadcrumbView = ((FragmentActivity)context).findViewById(R.id.breadcrumb_view);
         breadcrumbView.setOnClickListener(this);
         breadcrumbView.setVisibility(View.VISIBLE);
         breadcrumbView.addCrumb(remote.getName(), "//" + remote.getName());
 
-        final TypedValue accentColorValue = new TypedValue ();
-        context.getTheme().resolveAttribute (R.attr.colorAccent, accentColorValue, true);
-        view.findViewById(R.id.move_bar).setBackgroundColor(accentColorValue.data);
         view.findViewById(R.id.move_bar).setVisibility(View.VISIBLE);
         view.findViewById(R.id.cancel_move).setOnClickListener(v -> ((FragmentActivity) context).finish());
         view.findViewById(R.id.select_move).setOnClickListener(
@@ -289,7 +285,7 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         }
         directoryObject.setPath(path);
         //noinspection StatementWithEmptyBody
-        while (!pathStack.pop().equals(path)) {
+        while (!pathStack.empty() && !pathStack.pop().equals(path)) {
             // pop stack until we find path
         }
         breadcrumbView.removeCrumbsUpTo(path);
@@ -397,7 +393,9 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
             return false;
         }
         swipeRefreshLayout.setRefreshing(false);
-        fetchDirectoryTask.cancel(true);
+        if (fetchDirectoryTask != null) {
+            fetchDirectoryTask.cancel(true);
+        }
         breadcrumbView.removeLastCrumb();
         String path = pathStack.pop();
         recyclerViewAdapter.clear();
@@ -467,6 +465,9 @@ public class ShareFragment extends Fragment implements  SwipeRefreshLayout.OnRef
         @Override
         protected void onPostExecute(List<FileItem> fileItems) {
             super.onPostExecute(fileItems);
+            if (!isRunning || !isAdded()) {
+                return;
+            }
             if (fileItems == null) {
                 Toast.makeText(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT).show();
                 fileItems = new ArrayList<>();

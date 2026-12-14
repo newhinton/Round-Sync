@@ -124,7 +124,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
 
     public void addTask(Task data) {
         tasks.add(data);
-        notifyItemInserted(tasks.size());
+        notifyItemInserted(tasks.size() - 1);
     }
 
     public void setList(ArrayList<Task> data) {
@@ -144,8 +144,24 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
     }
 
     private void copyTask(Task task) {
-        task.setTitle(task.getTitle() + context.getString(R.string.task_copy_suffix));
-        Task newTask = (new DatabaseHandler(context)).createTask(task, false);
+        Task copy = new Task(0);
+        copy.setTitle(task.getTitle() + context.getString(R.string.task_copy_suffix));
+        copy.setRemoteId(task.getRemoteId());
+        copy.setRemoteType(task.getRemoteType());
+        copy.setRemotePath(task.getRemotePath());
+        copy.setLocalPath(task.getLocalPath());
+        copy.setRemoteId2(task.getRemoteId2());
+        copy.setRemoteType2(task.getRemoteType2());
+        copy.setRemotePath2(task.getRemotePath2());
+        copy.setDirection(task.getDirection());
+        copy.setMd5sum(task.getMd5sum());
+        copy.setWifionly(task.getWifionly());
+        copy.setFilterId(task.getFilterId());
+        copy.setDeleteExcluded(task.getDeleteExcluded());
+        copy.setOnFailFollowup(task.getOnFailFollowup());
+        copy.setOnSuccessFollowup(task.getOnSuccessFollowup());
+        copy.setTransfers(task.getTransfers());
+        Task newTask = (new DatabaseHandler(context)).createTask(copy, false);
         tasks.add(newTask);
         notifyItemInserted(tasks.size() - 1);
     }

@@ -287,7 +287,6 @@ class TriggerActivity : AppCompatActivity() {
 
         // check if target task is set
         if (!checkTaskExistence()) {
-            Toast.makeText(this, this.resources.getString(R.string.trigger_save_notasks), Toast.LENGTH_SHORT).show()
             return
         }
         if (mTrigger.id == Trigger.TRIGGER_ID_DOESNTEXIST) {

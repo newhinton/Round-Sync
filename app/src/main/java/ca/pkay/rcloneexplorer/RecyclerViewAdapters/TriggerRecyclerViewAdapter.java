@@ -26,11 +26,15 @@ import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import ca.pkay.rcloneexplorer.Activities.TriggerActivity;
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler;
@@ -43,6 +47,7 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
 
     private List<Trigger> triggers;
     private final Context context;
+    private final Map<Long, String> taskTitlesById = new HashMap<>();
 
     private static final int VIEW_TYPE_SCHEDULE = 0;
     private static final int VIEW_TYPE_INTERVAL = 1;
@@ -50,6 +55,17 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     public TriggerRecyclerViewAdapter(List<Trigger> triggers, Context context) {
         this.triggers = triggers;
         this.context = context;
+        preloadTaskTitles();
+    }
+
+    private void preloadTaskTitles() {
+        taskTitlesById.clear();
+        List<Task> tasks = new DatabaseHandler(context).getAllTasks();
+        if (tasks != null) {
+            for (Task task : tasks) {
+                taskTitlesById.put(task.getId(), task.getTitle());
+            }
+        }
     }
 
     @Override
@@ -83,9 +99,10 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     public void onBindViewHolder(@NonNull final RecyclerView.ViewHolder holder, final int position) {
         final Trigger selectedTrigger = triggers.get(position);
 
-        Task task = (new DatabaseHandler(context)).getTask(selectedTrigger.getTriggerTarget());
-        String targetTaskTitle = "ERR: NOTFOUND";
-        if(task != null){ targetTaskTitle = task.getTitle(); }
+        String targetTaskTitle = taskTitlesById.get(selectedTrigger.getTriggerTarget());
+        if (targetTaskTitle == null) {
+            targetTaskTitle = "ERR: NOTFOUND";
+        }
 
         switch (holder.getItemViewType()) {
             case VIEW_TYPE_SCHEDULE:
@@ -137,7 +154,8 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     }
 
     public void setList(ArrayList<Trigger> data) {
-        triggers=data;
+        triggers = data;
+        preloadTaskTitles();
         notifyDataSetChanged();
     }
 
@@ -183,7 +201,12 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
                     copyTrigger(trigger);
                     break;
                 case R.id.action_delete_trigger:
-                    deleteTrigger(trigger);
+                    new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+                            .setTitle(R.string.delete)
+                            .setMessage(context.getString(R.string.name_will_be_deleted, trigger.getTitle()))
+                            .setPositiveButton(R.string.delete, (dialog, which) -> deleteTrigger(trigger))
+                            .setNegativeButton(R.string.cancel, null)
+                            .show();
                     break;
                 default:
                     return false;

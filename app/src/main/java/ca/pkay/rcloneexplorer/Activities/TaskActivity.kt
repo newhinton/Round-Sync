@@ -199,6 +199,22 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         prepareFilterDropdown()
         prepareOnFailDropdown()
         prepareOnSuccessDropdown()
+
+        if (savedInstanceState != null) {
+            pickingDestinationRemote = savedInstanceState.getBoolean(STATE_PICKING_DESTINATION_REMOTE, false)
+        }
+        supportFragmentManager.addOnBackStackChangedListener {
+            val picker = supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG")
+            fab.visibility = if (picker == null) View.VISIBLE else View.GONE
+        }
+        if (supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG") != null) {
+            fab.visibility = View.GONE
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PICKING_DESTINATION_REMOTE, pickingDestinationRemote)
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
@@ -617,7 +633,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         const val REQUEST_CODE_FP_LOCAL = 500
         const val REQUEST_CODE_FP_REMOTE = 444
         const val REQUEST_CODE_FILTER = 333
-
+        private const val STATE_PICKING_DESTINATION_REMOTE = "picking_destination_remote"
     }
 
     inner class TaskNameIdPair(var id: Long, private var name: String) {

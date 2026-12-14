@@ -228,10 +228,14 @@ public class FileExplorerRecyclerViewAdapter extends RecyclerView.Adapter<FileEx
         }
 
         holder.view.setOnClickListener(view -> {
+            int pos = holder.getAdapterPosition();
+            if (pos == RecyclerView.NO_POSITION) {
+                return;
+            }
             if (isInSelectMode) {
                 onLongClickAction(item, holder);
             } else {
-                onClickAction(item, holder.getAdapterPosition());
+                onClickAction(item, pos);
             }
         });
 

@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.AsyncTask;
+import android.os.BadParcelableException;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -185,18 +186,33 @@ public class MainActivity extends AppCompatActivity
             if (!restoreVisibleDestination()) {
                 startRemotesFragment();
             }
-        } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
-            String remoteName = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME);
-            RemoteItem remoteItem = rclone.getRemoteItemFromName(remoteName);
-            if (remoteItem != null) {
-                AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.getName());
-                startRemote(remoteItem, false);
-            } else {
-                Toast.makeText(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT).show();
-                finish();
-            }
         } else {
-            startRemotesFragment();
+            boolean hasShortcutRemote = false;
+            String remoteName = null;
+            if (bundle != null) {
+                try {
+                    if (bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
+                        hasShortcutRemote = true;
+                        remoteName = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME);
+                    }
+                } catch (BadParcelableException e) {
+                    FLog.w(TAG, "Invalid intent extras", e);
+                } catch (RuntimeException e) {
+                    FLog.w(TAG, "Error reading intent extras", e);
+                }
+            }
+            if (hasShortcutRemote) {
+                RemoteItem remoteItem = rclone.getRemoteItemFromName(remoteName);
+                if (remoteItem != null) {
+                    AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.getName());
+                    startRemote(remoteItem, false);
+                } else {
+                    Toast.makeText(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT).show();
+                    finish();
+                }
+            } else {
+                startRemotesFragment();
+            }
         }
 
         if (savedInstanceState == null && !rclone.isConfigEncrypted()) {
@@ -225,22 +241,28 @@ public class MainActivity extends AppCompatActivity
         if (intent == null || intent.getAction() == null) {
             return;
         }
-        String action = intent.getAction();
-        boolean hasInternalToken = INTERNAL_ACTION_TOKEN.equals(intent.getStringExtra(EXTRA_INTERNAL_ACTION_TOKEN));
-        if (MAIN_ACTIVITY_START_LOG.equals(action) && hasInternalToken) {
-            Intent logsIntent = new Intent(this, SettingsActivity.class);
-            logsIntent.putExtra(SettingsActivity.EXTRA_OPEN_LOGS, true);
-            startActivity(logsIntent);
-        } else if (MAIN_ACTIVITY_START_IMPORT.equals(action) && hasInternalToken) {
-            //todo: Migrate import and export out of the main activity
-            startConfigImportFlow();
-        } else if (MAIN_ACTIVITY_START_EXPORT.equals(action) && hasInternalToken) {
-            //todo: Migrate import and export out of the main activity
-            startConfigExportFlow();
-        } else if (MAIN_ACTIVITY_START_REAUTH.equals(action) && hasInternalToken) {
-            handleReauthIntent(intent);
-        } else if (SyncWorker.TASK_SYNC_ACTION.equals(action)) {
-            handleTaskShortcutIntent(intent);
+        try {
+            String action = intent.getAction();
+            boolean hasInternalToken = INTERNAL_ACTION_TOKEN.equals(intent.getStringExtra(EXTRA_INTERNAL_ACTION_TOKEN));
+            if (MAIN_ACTIVITY_START_LOG.equals(action) && hasInternalToken) {
+                Intent logsIntent = new Intent(this, SettingsActivity.class);
+                logsIntent.putExtra(SettingsActivity.EXTRA_OPEN_LOGS, true);
+                startActivity(logsIntent);
+            } else if (MAIN_ACTIVITY_START_IMPORT.equals(action) && hasInternalToken) {
+                //todo: Migrate import and export out of the main activity
+                startConfigImportFlow();
+            } else if (MAIN_ACTIVITY_START_EXPORT.equals(action) && hasInternalToken) {
+                //todo: Migrate import and export out of the main activity
+                startConfigExportFlow();
+            } else if (MAIN_ACTIVITY_START_REAUTH.equals(action) && hasInternalToken) {
+                handleReauthIntent(intent);
+            } else if (SyncWorker.TASK_SYNC_ACTION.equals(action)) {
+                handleTaskShortcutIntent(intent);
+            }
+        } catch (BadParcelableException e) {
+            FLog.w(TAG, "Invalid intent extras in handleIntentAction", e);
+        } catch (RuntimeException e) {
+            FLog.w(TAG, "Error handling intent action", e);
         }
     }
 
@@ -367,12 +389,19 @@ public class MainActivity extends AppCompatActivity
             if (data != null) {
                 uri = data.getData();
                 if (uri != null) {
-                    try {
-                        rclone.exportConfigFile(uri);
-                    } catch (IOException e) {
-                        FLog.e(TAG, "Could not export config file to %s", e, uri);
-                        Toast.makeText(this, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT).show();
-                    }
+                    final Uri exportUri = uri;
+                    new Thread(() -> {
+                        try {
+                            rclone.exportConfigFile(exportUri);
+                        } catch (IOException e) {
+                            FLog.e(TAG, "Could not export config file to %s", e, exportUri);
+                            runOnUiThread(() -> {
+                                if (!isFinishing() && !isDestroyed()) {
+                                    Toast.makeText(MainActivity.this, getString(R.string.error_exporting_config_file), Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                        }
+                    }, "ExportConfigFile").start();
                 }
             }
         } else if (requestCode == FileExplorerFragment.STREAMING_INTENT_RESULT) {
@@ -388,9 +417,11 @@ public class MainActivity extends AppCompatActivity
             switch (permissions[i]) {
                 case Manifest.permission.WRITE_EXTERNAL_STORAGE:
                     // add/remove path aliases, depending on availability
-                    RefreshLocalAliases refresh = new RefreshLocalAliases();
-                    if (refresh.isRequired()) {
-                        refresh.execute();
+                    if (rclone == null || !rclone.isConfigEncrypted()) {
+                        RefreshLocalAliases refresh = new RefreshLocalAliases();
+                        if (refresh.isRequired()) {
+                            refresh.execute();
+                        }
                     }
             }
         }
@@ -399,20 +430,24 @@ public class MainActivity extends AppCompatActivity
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        // Clean external cache and internal preview caches on exit
-        File[] cacheDirs = new File[]{
-                getExternalCacheDir(),
-                new File(getCacheDir(), "preview")
-        };
-        for (File dir : cacheDirs) {
-            if (dir != null && dir.isDirectory()) {
-                String[] children = dir.list();
-                if (children != null) {
-                    for (String aChildren : children) {
-                        new File(dir, aChildren).delete();
+        if (!isChangingConfigurations()) {
+            // Clean external cache and internal preview caches on exit
+            final File[] cacheDirs = new File[]{
+                    getExternalCacheDir(),
+                    new File(getCacheDir(), "preview")
+            };
+            new Thread(() -> {
+                for (File dir : cacheDirs) {
+                    if (dir != null && dir.isDirectory()) {
+                        String[] children = dir.list();
+                        if (children != null) {
+                            for (String aChildren : children) {
+                                new File(dir, aChildren).delete();
+                            }
+                        }
                     }
                 }
-            }
+            }, "CacheCleanup").start();
         }
     }
 
@@ -698,6 +733,9 @@ public class MainActivity extends AppCompatActivity
     }
 
     public void requestPermissions() {
+        if (rclone != null && rclone.isConfigEncrypted()) {
+            return;
+        }
         boolean refreshLocalAliases = PreferenceManager.getDefaultSharedPreferences(context)
                 .getBoolean(getString(R.string.pref_key_refresh_local_aliases), true);
         if (refreshLocalAliases) {
@@ -985,8 +1023,9 @@ public class MainActivity extends AppCompatActivity
         @Override
         protected void onPreExecute() {
             super.onPreExecute();
-            if(isFinishing() || isDestroyed() || getSupportFragmentManager().isStateSaved()) {
-                FLog.w(TAG, "Invalid state, stopping drive refresh");
+            if(isFinishing() || isDestroyed() || getSupportFragmentManager().isStateSaved()
+                    || (rclone != null && rclone.isConfigEncrypted())) {
+                FLog.w(TAG, "Invalid state or encrypted config, stopping drive refresh");
                 cancel(true);
                 return;
             }
@@ -1054,6 +1093,9 @@ public class MainActivity extends AppCompatActivity
             int index = path.length();
             while(levelsUp++ <= 3) {
                 index = path.lastIndexOf('/', index-1);
+                if (index <= 0) {
+                    return file;
+                }
             }
             return new File(path.substring(0, index));
         }
@@ -1161,6 +1203,7 @@ public class MainActivity extends AppCompatActivity
                 AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
                 pinRemotesToDrawer();
                 startRemotesFragment();
+                requestPermissions();
             }
         }
     }

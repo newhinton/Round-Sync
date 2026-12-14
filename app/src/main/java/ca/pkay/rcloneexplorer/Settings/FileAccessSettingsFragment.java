@@ -16,6 +16,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -239,21 +240,26 @@ public class FileAccessSettingsFragment extends Fragment {
     @SuppressLint("WrongConstant") // i am not sure why the flags are not recognized, so we ignore it
     private void onTreeResult(int resultCode, Intent data) {
         if (Activity.RESULT_OK == resultCode) {
+            if (data == null) {
+                Toast.makeText(context, getString(R.string.saf_uri_permission_error), Toast.LENGTH_LONG).show();
+                return;
+            }
             Uri uri = data.getData();
-            if (null == uri || uri.getAuthority().equals(BuildConfig.VCP_AUTHORITY)) {
+            String authority = uri != null ? uri.getAuthority() : null;
+            if (null == uri || null == authority || BuildConfig.VCP_AUTHORITY.equals(authority)) {
                 Toast.makeText(context, getString(R.string.saf_uri_permission_error), Toast.LENGTH_LONG).show();
                 return;
             }
             int takeFlags = data.getFlags();
             ContentResolver contentResolver = context.getContentResolver();
             for (UriPermission uriPermission : contentResolver.getPersistedUriPermissions()) {
-                if (uri.toString().startsWith(uriPermission.getUri().toString())) {
+                if (isSameOrSubtreeUri(uri, uriPermission.getUri())) {
                     // granted uri is less specific than already granted ones, reject
                     Toast.makeText(context, getString(R.string.saf_uri_permission_already_added), Toast.LENGTH_LONG).show();
                     return;
                 }
             }
-            if(!ANDROID_AUTHORITY.equals(uri.getAuthority())){
+            if(!ANDROID_AUTHORITY.equals(authority)){
                 String msg = "Third party providers are not tested well, proceed with caution.";
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show();
             }
@@ -269,6 +275,44 @@ public class FileAccessSettingsFragment extends Fragment {
         }
     }
 
+    private static boolean isSameOrSubtreeUri(@NonNull Uri candidate, @Nullable Uri existing) {
+        if (existing == null) {
+            return false;
+        }
+        String candidateStr = candidate.toString();
+        String existingStr = existing.toString();
+        if (candidateStr.equals(existingStr)) {
+            return true;
+        }
+        if (existingStr.endsWith("/") || existingStr.endsWith(":") || existingStr.endsWith("%3A") || existingStr.endsWith("%3a")) {
+            return candidateStr.startsWith(existingStr);
+        }
+        return candidateStr.startsWith(existingStr + "/")
+                || candidateStr.startsWith(existingStr + "%2F")
+                || candidateStr.startsWith(existingStr + "%2f");
+    }
+
+    private String formatPermissionLabel(@NonNull UriPermission permission) {
+        Uri uri = permission.getUri();
+        String authority = uri != null ? uri.getAuthority() : null;
+        String permissionLabel = uri != null ? uri.getPath() : null;
+        if (permissionLabel == null) {
+            permissionLabel = "";
+        }
+        if (permissionLabel.startsWith("/tree/")) {
+            permissionLabel = permissionLabel.substring(6);
+        }
+        if (!ANDROID_AUTHORITY.equals(authority)) {
+            String displayAuthority = authority != null ? authority : "";
+            permissionLabel = displayAuthority + " (" + permissionLabel + ")";
+        } else if ("primary:".equals(permissionLabel)) {
+            permissionLabel = getString(R.string.pixel_internal_storage);
+        } else {
+            permissionLabel = getString(R.string.pixel_external_storage, permissionLabel);
+        }
+        return permissionLabel;
+    }
+
     private static class PermissionsViewHolder extends RecyclerView.ViewHolder {
 
         TextView text;
@@ -277,7 +321,12 @@ public class FileAccessSettingsFragment extends Fragment {
         public PermissionsViewHolder(@NonNull View itemView, final PermissionListAdapter adapter) {
             super(itemView);
             text = itemView.findViewById(R.id.permission_path);
-            itemView.findViewById(R.id.permission_remove).setOnClickListener(v -> adapter.remove(getAdapterPosition()));
+            itemView.findViewById(R.id.permission_remove).setOnClickListener(v -> {
+                int pos = getAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) {
+                    adapter.confirmAndRemove(pos);
+                }
+            });
         }
     }
 
@@ -299,19 +348,7 @@ public class FileAccessSettingsFragment extends Fragment {
         @Override
         public void onBindViewHolder(@NonNull PermissionsViewHolder holder, int position) {
             holder.permission = permissions.get(position);
-            String authority = holder.permission.getUri().getAuthority();
-            String permissionLabel = holder.permission.getUri().getPath();
-            if (permissionLabel.startsWith("/tree/")) {
-                permissionLabel = permissionLabel.substring(6);
-            }
-            if (!ANDROID_AUTHORITY.equals(authority)) {
-                permissionLabel = authority + " (" + permissionLabel + ")";
-            } else if ("primary:".equals(permissionLabel)) {
-                permissionLabel = getString(R.string.pixel_internal_storage);
-            } else {
-                permissionLabel = getString(R.string.pixel_external_storage, permissionLabel);
-            }
-            holder.text.setText(permissionLabel);
+            holder.text.setText(formatPermissionLabel(holder.permission));
         }
 
         @Override
@@ -324,7 +361,29 @@ public class FileAccessSettingsFragment extends Fragment {
             notifyDataSetChanged();
         }
 
+        public void confirmAndRemove(int index) {
+            if (context == null || index < 0 || index >= permissions.size()) {
+                return;
+            }
+            UriPermission permission = permissions.get(index);
+            String label = formatPermissionLabel(permission);
+            new MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.delete)
+                    .setMessage(getString(R.string.name_will_be_deleted, label))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.delete, (dialog, which) -> {
+                        int currentIndex = permissions.indexOf(permission);
+                        if (currentIndex != -1) {
+                            remove(currentIndex);
+                        }
+                    })
+                    .show();
+        }
+
         public void remove(int index) {
+            if (context == null || index < 0 || index >= permissions.size()) {
+                return;
+            }
             UriPermission permission = permissions.get(index);
             context.getContentResolver().releasePersistableUriPermission(permission.getUri(),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);

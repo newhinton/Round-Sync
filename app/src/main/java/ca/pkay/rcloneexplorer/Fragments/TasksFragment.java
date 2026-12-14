@@ -22,6 +22,7 @@ import ca.pkay.rcloneexplorer.Activities.TaskActivity;
 public class TasksFragment extends Fragment {
 
     private View fragmentView;
+    private TasksRecyclerViewAdapter recyclerViewAdapter;
 
     public TasksFragment() {
         // Required empty public constructor
@@ -75,10 +76,22 @@ public class TasksFragment extends Fragment {
     }
 
     private void updateVisibilities(View view){
-        DatabaseHandler dbHandler = new DatabaseHandler(view.getContext());
-        if(dbHandler.getAllTasks().size() > 0 ){
+        if (view == null) {
+            return;
+        }
+        boolean isEmpty;
+        if (recyclerViewAdapter != null) {
+            isEmpty = recyclerViewAdapter.getItemCount() == 0;
+        } else {
+            DatabaseHandler dbHandler = new DatabaseHandler(view.getContext());
+            isEmpty = dbHandler.getAllTasks().isEmpty();
+        }
+        if (!isEmpty) {
             view.findViewById(R.id.layout_error).setVisibility(View.GONE);
             view.findViewById(R.id.layout_tasklist).setVisibility(View.VISIBLE);
+        } else {
+            view.findViewById(R.id.layout_error).setVisibility(View.VISIBLE);
+            view.findViewById(R.id.layout_tasklist).setVisibility(View.GONE);
         }
     }
 
@@ -89,11 +102,23 @@ public class TasksFragment extends Fragment {
         RecyclerView recyclerView =  v.findViewById(R.id.task_list);
         recyclerView.setLayoutManager(new LinearLayoutManager(c));
 
-        TasksRecyclerViewAdapter recyclerViewAdapter = new TasksRecyclerViewAdapter(dbHandler.getAllTasks(), c);
+        recyclerViewAdapter = new TasksRecyclerViewAdapter(dbHandler.getAllTasks(), c);
         recyclerView.setAdapter(recyclerViewAdapter);
-        recyclerView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
-            @Override public void onChildViewAttachedToWindow(final View view) { updateVisibilities(fragmentView); }
-            @Override public void onChildViewDetachedFromWindow(View view) { updateVisibilities(fragmentView); }
+        recyclerViewAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+            @Override
+            public void onChanged() {
+                updateVisibilities(fragmentView);
+            }
+
+            @Override
+            public void onItemRangeInserted(int positionStart, int itemCount) {
+                updateVisibilities(fragmentView);
+            }
+
+            @Override
+            public void onItemRangeRemoved(int positionStart, int itemCount) {
+                updateVisibilities(fragmentView);
+            }
         });
     }
 }
