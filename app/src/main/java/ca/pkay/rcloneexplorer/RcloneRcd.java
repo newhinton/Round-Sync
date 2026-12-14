@@ -378,9 +378,11 @@ public class RcloneRcd {
             synchronized (mainThreadLock) {
                 StrictMode.ThreadPolicy policy = new StrictMode.ThreadPolicy.Builder().permitNetwork().build();
                 StrictMode.setThreadPolicy(policy);
-                T result = performRcCall(method, params, null, responseType);
-                StrictMode.setThreadPolicy(previous);
-                return result;
+                try {
+                    return performRcCall(method, params, null, responseType);
+                } finally {
+                    StrictMode.setThreadPolicy(previous);
+                }
             }
         } else {
             return performRcCall(method, params, null, responseType);
@@ -406,9 +408,11 @@ public class RcloneRcd {
                 }
                 StrictMode.ThreadPolicy policy = new StrictMode.ThreadPolicy.Builder().permitNetwork().build();
                 StrictMode.setThreadPolicy(policy);
-                T result = performRcCall(method, params, typeReference, null);
-                StrictMode.setThreadPolicy(previous);
-                return result;
+                try {
+                    return performRcCall(method, params, typeReference, null);
+                } finally {
+                    StrictMode.setThreadPolicy(previous);
+                }
             }
         } else {
             return performRcCall(method, params, typeReference, null);
@@ -568,9 +572,7 @@ public class RcloneRcd {
                     } catch (RcdIOException e) {
                         FLog.e(TAG, "job IO error: ", e);
                         if (stopped) {
-                            synchronized (jobsHandlers) {
-                                jobsHandlers.remove(jobId);
-                            }
+                            notifyDroppedJob(jobId, e.getError());
                             synchronized (jobIoFailures) {
                                 jobIoFailures.remove(jobId);
                             }
@@ -588,18 +590,14 @@ public class RcloneRcd {
                         }
                         if (failures >= MAX_CONSECUTIVE_IO_FAILURES) {
                             FLog.w(TAG, "Dropping job %d after %d consecutive IO failures", jobId, failures);
-                            synchronized (jobsHandlers) {
-                                jobsHandlers.remove(jobId);
-                            }
+                            notifyDroppedJob(jobId, e.getError());
                             return -1;
                         }
                         return jobId;
                     } catch (RcdOpException e) {
                         FLog.e(TAG, "job error: ", e);
                         if ("job not found".equals(e.getError()) || stopped) {
-                            synchronized (jobsHandlers) {
-                                jobsHandlers.remove(jobId);
-                            }
+                            notifyDroppedJob(jobId, e.getError());
                             synchronized (jobIoFailures) {
                                 jobIoFailures.remove(jobId);
                             }
@@ -671,6 +669,22 @@ public class RcloneRcd {
             if (null != jobsUpdateHandler) {
                 mainThread(() -> jobsUpdateHandler.onRcdJobsUpdate(snapshot));
             }
+        }
+    }
+
+    private void notifyDroppedJob(int jobId, @Nullable String error) {
+        JobStatusHandler handler;
+        synchronized (jobsHandlers) {
+            handler = jobsHandlers.get(jobId);
+            jobsHandlers.remove(jobId);
+        }
+        if (handler != null) {
+            JobStatusResponse failed = new JobStatusResponse();
+            failed.id = jobId;
+            failed.finished = true;
+            failed.success = false;
+            failed.error = error;
+            mainThread(handler, failed);
         }
     }
 

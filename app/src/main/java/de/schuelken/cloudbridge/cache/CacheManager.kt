@@ -19,6 +19,7 @@ class CacheManager private constructor(context: Context) {
     private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
     private val cacheRootDir: File get() = File(appContext.cacheDir, "cb")
     private val previewCacheDir: File get() = File(appContext.cacheDir, "preview")
+    private val vcpCacheDir: File get() = File(appContext.cacheDir, "vcp")
 
     data class CachedListing(
         val items: List<FileItem>,
@@ -43,6 +44,7 @@ class CacheManager private constructor(context: Context) {
         evictDataCacheIfNeeded()
     }
 
+    @Synchronized
     fun getCachedFile(remoteName: String, path: String, size: Long, modTime: Long, fileName: String): File? {
         val file = buildCacheFile(remoteName, path, size, modTime, fileName)
         if (file.exists() && file.isFile && file.canRead() && (size <= 0 || file.length() == size)) {
@@ -62,19 +64,34 @@ class CacheManager private constructor(context: Context) {
         sourceFile: File
     ): File? {
         if (!sourceFile.exists() || !sourceFile.isFile) return null
+        if (sourceFile.length() > getMaxCacheBytes()) return null
         val target = buildCacheFile(remoteName, path, size, modTime, fileName)
-        target.parentFile?.mkdirs()
-        if (target.exists()) {
-            target.setWritable(true)
-            target.delete()
-        }
+        val parentDir = target.parentFile ?: return null
+        parentDir.mkdirs()
+        val tempFile = File(parentDir, "${target.name}.${System.nanoTime()}.tmp")
         return try {
-            sourceFile.copyTo(target, overwrite = true)
+            sourceFile.copyTo(tempFile, overwrite = true)
+            val now = System.currentTimeMillis()
+            tempFile.setLastModified(now)
+            tempFile.setReadOnly()
+            if (!tempFile.renameTo(target)) {
+                if (target.exists()) {
+                    target.setWritable(true)
+                    target.delete()
+                }
+                if (!tempFile.renameTo(target)) {
+                    tempFile.setWritable(true)
+                    tempFile.delete()
+                    return null
+                }
+            }
+            target.setLastModified(now)
             target.setReadOnly()
-            target.setLastModified(System.currentTimeMillis())
             evictDataCacheIfNeeded()
             target
         } catch (e: Exception) {
+            tempFile.setWritable(true)
+            tempFile.delete()
             null
         }
     }
@@ -255,10 +272,21 @@ class CacheManager private constructor(context: Context) {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         try {
+            val args = arrayOf(remoteName, normalized, parent)
             db.delete(
                 CacheDatabaseHelper.TABLE_DIR_LISTINGS,
                 "remote_name = ? AND (path = ? OR path = ?)",
-                arrayOf(remoteName, normalized, parent)
+                args
+            )
+            db.delete(
+                CacheDatabaseHelper.TABLE_FILE_ENTRIES,
+                "remote_name = ? AND (parent_path = ? OR parent_path = ?)",
+                args
+            )
+            db.delete(
+                CacheDatabaseHelper.TABLE_FILE_FTS,
+                "remote_name = ? AND (parent_path = ? OR parent_path = ?)",
+                args
             )
             db.setTransactionSuccessful()
         } finally {
@@ -574,6 +602,10 @@ class CacheManager private constructor(context: Context) {
         if (preview.exists()) {
             preview.walkTopDown().filter { it.isFile }.forEach { files.add(it) }
         }
+        val vcp = vcpCacheDir
+        if (vcp.exists()) {
+            vcp.walkTopDown().filter { it.isFile }.forEach { files.add(it) }
+        }
         return files
     }
 
@@ -582,6 +614,7 @@ class CacheManager private constructor(context: Context) {
         val stopPaths = setOf(
             cacheRootDir.absolutePath,
             previewCacheDir.absolutePath,
+            vcpCacheDir.absolutePath,
             appContext.cacheDir.absolutePath
         )
         while (cur != null && cur.absolutePath !in stopPaths) {

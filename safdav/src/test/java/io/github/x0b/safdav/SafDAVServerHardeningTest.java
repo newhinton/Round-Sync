@@ -176,4 +176,101 @@ public class SafDAVServerHardeningTest {
         assertEquals(b, DocumentsContractAccess.findDirectChildByName(Arrays.asList(a, b), "beta"));
         assertNull(DocumentsContractAccess.findDirectChildByName(Arrays.asList(a, b), "gamma"));
     }
+
+    @Test
+    public void optionsHeadAndByteRangeRequestsWorkAsExpected() throws Exception {
+        String password = SafAccessProvider.generateSessionPassword();
+        byte[] payload = "0123456789".getBytes(StandardCharsets.US_ASCII);
+        SafItem fileItem = new SafItem() {
+            @Override public String getLink() { return "/sample.txt"; }
+            @Override public String getLastModified() { return "Mon, 01 Jan 2024 00:00:00 GMT"; }
+            @Override public String getCreationDate() { return "2024-01-01T00:00:00Z"; }
+            @Override public String getContentLength() { return Integer.toString(payload.length); }
+            @Override public String getName() { return "sample.txt"; }
+            @Override public String getContentType() { return "text/plain"; }
+            @Override public boolean isCollection() { return false; }
+            @Override public String getETag() { return "etag123"; }
+            @Override public String getStatus() { return "HTTP/1.1 200 OK"; }
+            @Override public long getLength() { return payload.length; }
+            @Override public List<? extends SafItem> getChildren() { return Collections.emptyList(); }
+            @Override public Uri getUri() { return null; }
+        };
+
+        ItemAccess fileAccess = new ItemAccess() {
+            @Override public SafItem createFile(Uri uri, String name, String mimeType, InputStream content, long len) { return null; }
+            @Override public void createDirectory(Uri uri) {}
+            @Override public void deleteItem(Uri uri) {}
+            @Override public void copyItem(Uri srcUri, Uri dstUri) {}
+            @Override public void moveItem(Uri srcUri, Uri dstUri) {}
+            @Override public void renameItem(Uri item, Uri target) {}
+            @Override public List list(Uri treeUri) { return Collections.emptyList(); }
+            @Override public InputStream readFile(SafItem documentUri) { return new ByteArrayInputStream(payload); }
+            @Override public SafItem readMeta(Uri uri) { return fileItem; }
+            @Override public void writeFile(Uri documentUri, InputStream stream, long len) {}
+        };
+
+        ProviderPaths stubPaths = new ProviderPaths(null) {
+            @Override
+            public Uri getUriByMappedPath(String path) {
+                if ("/sample.txt".equals(path)) {
+                    return null;
+                }
+                throw new ItemNotFoundException();
+            }
+        };
+
+        SafDAVServer server = new SafDAVServer(0, "dav", password, fileAccess, stubPaths);
+        server.start();
+        try {
+            String auth = SafBase64.encodeBasicAuth("dav", password);
+
+            // 401 includes WWW-Authenticate header
+            HttpURLConnection unauth = (HttpURLConnection) new URL(server.getBaseUrl() + "sample.txt").openConnection();
+            unauth.setRequestMethod("GET");
+            assertEquals(401, unauth.getResponseCode());
+            assertTrue(unauth.getHeaderField("WWW-Authenticate").contains("Basic"));
+            unauth.disconnect();
+
+            // OPTIONS advertises DAV 1 and allowed methods
+            HttpURLConnection options = (HttpURLConnection) new URL(server.getBaseUrl() + "sample.txt").openConnection();
+            options.setRequestMethod("OPTIONS");
+            options.setRequestProperty("Authorization", auth);
+            assertEquals(200, options.getResponseCode());
+            assertEquals("1", options.getHeaderField("DAV"));
+            assertTrue(options.getHeaderField("Allow").contains("MOVE"));
+            options.disconnect();
+
+            // HEAD returns metadata headers with empty body
+            HttpURLConnection head = (HttpURLConnection) new URL(server.getBaseUrl() + "sample.txt").openConnection();
+            head.setRequestMethod("HEAD");
+            head.setRequestProperty("Authorization", auth);
+            assertEquals(200, head.getResponseCode());
+            assertEquals("10", head.getHeaderField("Content-Length"));
+            assertEquals("bytes", head.getHeaderField("Accept-Ranges"));
+            assertEquals("\"etag123\"", head.getHeaderField("ETag"));
+            assertEquals(0, head.getInputStream().readAllBytes().length);
+            head.disconnect();
+
+            // GET with valid Range returns 206 Partial Content with exact slice
+            HttpURLConnection partial = (HttpURLConnection) new URL(server.getBaseUrl() + "sample.txt").openConnection();
+            partial.setRequestMethod("GET");
+            partial.setRequestProperty("Authorization", auth);
+            partial.setRequestProperty("Range", "bytes=2-5");
+            assertEquals(206, partial.getResponseCode());
+            assertEquals("bytes 2-5/10", partial.getHeaderField("Content-Range"));
+            assertEquals("2345", new String(partial.getInputStream().readAllBytes(), StandardCharsets.US_ASCII));
+            partial.disconnect();
+
+            // GET with out-of-bounds Range returns 416 Range Not Satisfiable
+            HttpURLConnection invalidRange = (HttpURLConnection) new URL(server.getBaseUrl() + "sample.txt").openConnection();
+            invalidRange.setRequestMethod("GET");
+            invalidRange.setRequestProperty("Authorization", auth);
+            invalidRange.setRequestProperty("Range", "bytes=50-60");
+            assertEquals(416, invalidRange.getResponseCode());
+            assertEquals("bytes */10", invalidRange.getHeaderField("Content-Range"));
+            invalidRange.disconnect();
+        } finally {
+            server.stop();
+        }
+    }
 }

@@ -219,21 +219,21 @@ jobs:
           CB_KEYSTORE_BASE64: ${{ secrets.CB_KEYSTORE_BASE64 }}
           CB_STORE_PASSWORD: ${{ secrets.CB_STORE_PASSWORD }}
           CB_KEY_ALIAS: ${{ secrets.CB_KEY_ALIAS }}
+          CB_KEY_PASSWORD: ${{ secrets.CB_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "$CB_KEYSTORE_BASE64" ] || [ -z "$CB_STORE_PASSWORD" ] || [ -z "$CB_KEY_ALIAS" ]; then
-            echo "ERROR: Release signing secrets (CB_KEYSTORE_BASE64, CB_STORE_PASSWORD, CB_KEY_ALIAS) must be set in CI." >&2
+          if [ -z "$CB_KEYSTORE_BASE64" ] || [ -z "$CB_STORE_PASSWORD" ] || [ -z "$CB_KEY_ALIAS" ] || [ -z "$CB_KEY_PASSWORD" ]; then
+            echo "ERROR: Release signing secrets (CB_KEYSTORE_BASE64, CB_STORE_PASSWORD, CB_KEY_ALIAS, CB_KEY_PASSWORD) must be set in CI." >&2
             exit 1
           fi
-          mkdir -p app/.config/android
-          printf '%s' "$CB_KEYSTORE_BASE64" | base64 -d > app/.config/android/cloudbridge-release.keystore
-          keytool -list -keystore app/.config/android/cloudbridge-release.keystore -storepass "$CB_STORE_PASSWORD" -alias "$CB_KEY_ALIAS" >/dev/null
+          umask 077
+          KEYSTORE_PATH="$RUNNER_TEMP/cloudbridge-release.keystore"
+          printf '%s' "$CB_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass:env CB_STORE_PASSWORD -alias "$CB_KEY_ALIAS" >/dev/null
 
       - name: Build release APKs
         env:
-          # Resolved by app/build.gradle's file() against the app module dir,
-          # so it must be relative to app/, not to the repo root.
-          CB_STORE_FILE: .config/android/cloudbridge-release.keystore
+          CB_STORE_FILE: ${{ runner.temp }}/cloudbridge-release.keystore
           CB_STORE_PASSWORD: ${{ secrets.CB_STORE_PASSWORD }}
           CB_KEY_ALIAS: ${{ secrets.CB_KEY_ALIAS }}
           CB_KEY_PASSWORD: ${{ secrets.CB_KEY_PASSWORD }}
@@ -243,13 +243,17 @@ jobs:
 
       - name: Build Play release AAB
         env:
-          CB_STORE_FILE: .config/android/cloudbridge-release.keystore
+          CB_STORE_FILE: ${{ runner.temp }}/cloudbridge-release.keystore
           CB_STORE_PASSWORD: ${{ secrets.CB_STORE_PASSWORD }}
           CB_KEY_ALIAS: ${{ secrets.CB_KEY_ALIAS }}
           CB_KEY_PASSWORD: ${{ secrets.CB_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           ./gradlew bundlePlayRelease -PnoAbiSplits
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cloudbridge-release.keystore"
 
       - name: Stage artifacts, checksums, and verify signatures
         env:

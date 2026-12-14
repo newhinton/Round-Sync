@@ -31,9 +31,9 @@ class UploadWorkerNotification(var context: Context) : WorkerNotification(contex
     override fun generateSuccessMessage(statusObject: StatusObject, fileItem: FileItem): String {
         val transfers = statusObject.getTotalTransfers()
         val message = if (transfers <= 1 && !fileItem.isDir) {
-            statusObject.getTransfers().toString()
-        } else {
             fileItem.name
+        } else {
+            statusObject.getTransfers().toString()
         }
         return mContext.resources.getQuantityString(
                 R.plurals.worker_upload_success_message,

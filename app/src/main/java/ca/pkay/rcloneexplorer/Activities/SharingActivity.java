@@ -67,7 +67,9 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
 
     @Override
     protected void onDestroy() {
-        if (isDataReady && !uploadQueued && copyTask != null) copyTask.clearStaging();
+        if (isDataReady && !uploadQueued && copyTask != null) {
+            copyTask.clearStaging();
+        }
         super.onDestroy();
     }
 
@@ -115,7 +117,11 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
             return;
         }
 
-        startRemotesFragment();
+        if (savedInstanceState == null) {
+            startRemotesFragment();
+        } else {
+            fragment = getSupportFragmentManager().findFragmentById(R.id.flFragment);
+        }
     }
 
     @Override
@@ -471,6 +477,11 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                 try {
                     fileName = resolveName(uri);
                 } catch (SecurityException e) {
+                    FLog.e(TAG, "Copy error: permission denied resolving name", e);
+                    success = false;
+                    continue;
+                } catch (RuntimeException e) {
+                    FLog.e(TAG, "Copy error: failed to resolve name", e);
                     success = false;
                     continue;
                 }
@@ -493,6 +504,7 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      OutputStream out = new BufferedOutputStream(new FileOutputStream(outFile), 64 * 1024)) {
                     if (null == in) {
+                        outFile.delete();
                         success = false;
                         continue;
                     }
@@ -503,8 +515,15 @@ public class SharingActivity extends AppCompatActivity implements ShareRemotesFr
                         out.write(buf, 0, len);
                     }
                     out.flush();
-                } catch (IOException e) {
+                } catch (IOException | SecurityException e) {
                     FLog.e(TAG, "Copy error: ", e);
+                    uploadList.remove(outFile.getAbsolutePath());
+                    outFile.delete();
+                    success = false;
+                } catch (RuntimeException e) {
+                    FLog.e(TAG, "Copy error: ", e);
+                    uploadList.remove(outFile.getAbsolutePath());
+                    outFile.delete();
                     success = false;
                 }
             }

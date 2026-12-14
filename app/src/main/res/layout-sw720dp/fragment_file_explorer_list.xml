@@ -53,7 +53,7 @@
     <include
         android:id="@+id/bottom_bar"
         android:layout_width="600dp"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:layout_gravity="bottom|center"
         android:elevation="8dp"
@@ -66,7 +66,7 @@
     <include
         android:id="@+id/move_bar"
         android:layout_width="600dp"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:layout_gravity="bottom|center"
         android:elevation="8dp"

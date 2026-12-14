@@ -33,6 +33,8 @@ class FilterActivity : AppCompatActivity() {
     companion object {
         const val ID_EXTRA = "FILTER_EDIT_ID"
         const val SAVED_FILTER_ID_EXTRA = "filterId"
+        private const val STATE_FILTER_TYPES = "state_filter_types"
+        private const val STATE_FILTER_VALUES = "state_filter_values"
     }
 
 
@@ -80,12 +82,35 @@ class FilterActivity : AppCompatActivity() {
             }
         }
 
-        if(existingFilter != null) {
+        if (existingFilter != null) {
             setTitle(R.string.pixel_edit_filter_title)
             filters = existingFilter!!.getFilters()
         }
-        filterTitle.setText(existingFilter?.title)
+        if (savedInstanceState != null) {
+            val savedTypes = savedInstanceState.getIntArray(STATE_FILTER_TYPES)
+            val savedValues = savedInstanceState.getStringArrayList(STATE_FILTER_VALUES)
+            if (savedTypes != null && savedValues != null && savedTypes.size == savedValues.size) {
+                filters = ArrayList(savedTypes.size)
+                for (i in savedTypes.indices) {
+                    filters.add(FilterEntry(savedTypes[i], savedValues[i]))
+                }
+            }
+        } else {
+            filterTitle.setText(existingFilter?.title)
+        }
         prepareFilterList()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val types = IntArray(filters.size) { filters[it].filterType }
+        val values = ArrayList<String>(filters.size).apply {
+            for (entry in filters) {
+                add(entry.filter ?: "")
+            }
+        }
+        outState.putIntArray(STATE_FILTER_TYPES, types)
+        outState.putStringArrayList(STATE_FILTER_VALUES, values)
     }
 
     override fun onSupportNavigateUp(): Boolean {

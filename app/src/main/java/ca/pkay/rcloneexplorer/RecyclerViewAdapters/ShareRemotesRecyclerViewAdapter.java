@@ -52,8 +52,9 @@ public class ShareRemotesRecyclerViewAdapter extends RecyclerView.Adapter<ShareR
         }
 
         holder.view.setOnClickListener(view -> {
-            if (null != clickListener) {
-                clickListener.onRemoteClick(remotes.get(holder.getAdapterPosition()));
+            int pos = holder.getAdapterPosition();
+            if (null != clickListener && pos != RecyclerView.NO_POSITION && pos < remotes.size()) {
+                clickListener.onRemoteClick(remotes.get(pos));
             }
         });
     }

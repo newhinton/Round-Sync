@@ -136,6 +136,7 @@ class DynamicRemoteConfigFragment : Fragment() {
             Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")
             Toast.makeText(this.mContext, R.string.dynamic_config_unknown_error, Toast.LENGTH_LONG).show()
             requireActivity().finish()
+            return
         } else if (mIsEditTask && !hadInitialized) {
             // Strip existing obscured password values once on initial edit load so toggling
             // "Show advanced" or filtering options later does not erase newly entered passwords.
@@ -250,6 +251,7 @@ class DynamicRemoteConfigFragment : Fragment() {
     // Todo: required attribute is not honored (also apply to title!)
     // Todo: hidden attribute is not applied
     private fun setUpForm() {
+        val provider = mProvider ?: return
 
         mFormView?.let { it.removeViews(1, it.size-1) }
 
@@ -267,7 +269,7 @@ class DynamicRemoteConfigFragment : Fragment() {
             mRemoteName?.isEnabled = false
         }
 
-        mProvider!!.options.forEach {
+        provider.options.forEach {
 
             if(it.advanced && !mShowAdvanced ) {
                 return@forEach

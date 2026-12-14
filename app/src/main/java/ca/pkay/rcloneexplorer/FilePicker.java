@@ -383,6 +383,7 @@ public class FilePicker extends AppCompatActivity implements FilePickerAdapter.O
 
         final int[] userSelected = new int[1];
         int selected = availableStorage.indexOf(root.getAbsolutePath());
+        userSelected[0] = Math.max(0, selected);
         final CharSequence[] options = availableStorage.toArray(new CharSequence[availableStorage.size()]);
         builder.setSingleChoiceItems(options, selected, (dialog, which) -> userSelected[0] = which);
         builder.setNegativeButton(R.string.cancel, null);

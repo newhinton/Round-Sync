@@ -4,6 +4,8 @@ import android.content.DialogInterface
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.util.Log
 import android.widget.EditText
@@ -135,9 +137,16 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
 
     private fun updateClearCacheSummary(preference: Preference?) {
         preference ?: return
-        val usedBytes = CacheManager.getInstance(requireContext()).getTotalCacheSizeBytes()
-        val formatted = Formatter.formatShortFileSize(requireContext(), usedBytes)
-        preference.summary = getString(R.string.pref_clear_cache_summary, formatted)
+        val appContext = requireContext().applicationContext
+        Thread {
+            val usedBytes = CacheManager.getInstance(appContext).getTotalCacheSizeBytes()
+            val formatted = Formatter.formatShortFileSize(appContext, usedBytes)
+            Handler(Looper.getMainLooper()).post {
+                if (isAdded) {
+                    preference.summary = getString(R.string.pref_clear_cache_summary, formatted)
+                }
+            }
+        }.start()
     }
 
     private fun showClearCacheConfirmation(preference: Preference) {
@@ -146,9 +155,18 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             .setMessage(R.string.clear_cache_confirm_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.pref_clear_cache_title) { _, _ ->
-                CacheManager.getInstance(requireContext()).clearAllCache()
-                updateClearCacheSummary(preference)
-                Toast.makeText(requireContext(), R.string.cache_cleared, Toast.LENGTH_SHORT).show()
+                val appContext = requireContext().applicationContext
+                Thread {
+                    CacheManager.getInstance(appContext).clearAllCache()
+                    val usedBytes = CacheManager.getInstance(appContext).getTotalCacheSizeBytes()
+                    val formatted = Formatter.formatShortFileSize(appContext, usedBytes)
+                    Handler(Looper.getMainLooper()).post {
+                        if (isAdded) {
+                            preference.summary = getString(R.string.pref_clear_cache_summary, formatted)
+                            Toast.makeText(requireContext(), R.string.cache_cleared, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }.start()
             }
             .show()
     }

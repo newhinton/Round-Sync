@@ -21,7 +21,7 @@ jobs:
           distribution: 'temurin'
           cache: gradle
       - name: Unit tests
-        run: ./gradlew testOssDebugUnitTest -x :rclone:buildAll
+        run: ./gradlew testOssDebugUnitTest testPlayDebugUnitTest :safdav:testDebugUnitTest -x :rclone:buildAll
       - name: Run Linter
         run: ./gradlew lint -x :rclone:buildAll
       - name: Upload Reports
@@ -29,5 +29,5 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Lint Reports
-          path: ~/**/build/reports/
+          path: '**/build/reports/'
           retention-days: 30

@@ -16,6 +16,6 @@
         android:layout_height="wrap_content"
         android:paddingStart="16dp"
         android:paddingEnd="0dp"
-        android:popupBackground="@color/cardColor"
+        android:popupBackground="?attr/colorSurfaceContainerHigh"
         android:layout_gravity="center_vertical"/>
 </LinearLayout>

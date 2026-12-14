@@ -68,6 +68,7 @@ class ProviderOption {
 
 
     fun getNameCapitalized(): String {
+        if (name.isEmpty()) return ""
         var tempName = name
         var wasSpace = false
         var capitalized = tempName[0].uppercaseChar().toString()

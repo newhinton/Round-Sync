@@ -1,12 +1,15 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.annotation.SuppressLint
-import android.app.ProgressDialog
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.AsyncTask
 import android.os.Build
 import android.text.InputType
+import android.view.LayoutInflater
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -27,7 +30,7 @@ class InternxtReauth(
     private val remoteName: String
 ) : AsyncTask<Void?, Void?, Boolean>() {
 
-    private var progressDialog: ProgressDialog? = null
+    private var progressDialog: AlertDialog? = null
     private var errorMessage: String? = null
 
     companion object {
@@ -37,11 +40,51 @@ class InternxtReauth(
         private const val PERMANENT = "PERMANENT"
     }
 
+    private fun findActivity(ctx: Context): Activity? {
+        var current: Context? = ctx
+        while (current is ContextWrapper) {
+            if (current is Activity) {
+                return current
+            }
+            current = current.baseContext
+        }
+        return null
+    }
+
+    private fun isUiAvailable(): Boolean {
+        val activity = findActivity(context) ?: return false
+        return !activity.isFinishing && !activity.isDestroyed
+    }
+
+    private fun dismissProgressDialogSafely() {
+        val dialog = progressDialog ?: return
+        progressDialog = null
+        if (!isUiAvailable()) {
+            return
+        }
+        try {
+            if (dialog.isShowing) {
+                dialog.dismiss()
+            }
+        } catch (e: IllegalArgumentException) {
+            FLog.w(TAG, "Progress dialog already detached", e)
+        }
+    }
+
     override fun onPreExecute() {
-        progressDialog = ProgressDialog(context).apply {
-            setMessage(context.getString(R.string.internxt_reauth_progress))
-            setCancelable(false)
-            show()
+        if (!isUiAvailable()) {
+            return
+        }
+        val view = LayoutInflater.from(context).inflate(R.layout.dialog_loading_indicator, null)
+        progressDialog = try {
+            MaterialAlertDialogBuilder(context)
+                .setTitle(R.string.internxt_reauth_progress)
+                .setView(view)
+                .setCancelable(false)
+                .show()
+        } catch (e: Exception) {
+            FLog.e(TAG, "Failed to show reauth progress dialog", e)
+            null
         }
     }
 
@@ -191,21 +234,29 @@ class InternxtReauth(
         var choice = CANCEL
 
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!isUiAvailable() || isCancelled) {
+                latch.countDown()
+                return@post
+            }
             val options = arrayOf(
                 context.getString(R.string.internxt_auth_option_temp),
                 context.getString(R.string.internxt_auth_option_perm)
             )
 
-            MaterialAlertDialogBuilder(context)
-                .setTitle(R.string.internxt_reauth_title)
-                .setMessage(R.string.internxt_reauth_message)
-                .setItems(options) { _, which ->
-                    choice = if (which == 0) TEMPORARY else PERMANENT
-                    latch.countDown()
-                }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> latch.countDown() }
-                .setCancelable(false)
-                .show()
+            try {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.internxt_reauth_title)
+                    .setItems(options) { _, which ->
+                        choice = if (which == 0) TEMPORARY else PERMANENT
+                        latch.countDown()
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ -> latch.countDown() }
+                    .setCancelable(false)
+                    .show()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Failed to show auth preference dialog", e)
+                latch.countDown()
+            }
         }
 
         latch.awaitQuietly(5, TimeUnit.MINUTES)
@@ -217,6 +268,10 @@ class InternxtReauth(
         var secret = ""
 
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!isUiAvailable() || isCancelled) {
+                latch.countDown()
+                return@post
+            }
             val inputLayout = TextInputLayout(context)
             inputLayout.hint = context.getString(R.string.internxt_totp_secret_hint)
 
@@ -227,17 +282,22 @@ class InternxtReauth(
             val padding = (16 * context.resources.displayMetrics.density).toInt()
             inputLayout.setPadding(padding, 0, padding, 0)
 
-            MaterialAlertDialogBuilder(context)
-                .setTitle(R.string.internxt_totp_secret_title)
-                .setMessage(R.string.internxt_totp_secret_message)
-                .setView(inputLayout)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    secret = input.text?.toString()?.trim() ?: ""
-                    latch.countDown()
-                }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> latch.countDown() }
-                .setCancelable(false)
-                .show()
+            try {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.internxt_totp_secret_title)
+                    .setMessage(R.string.internxt_totp_secret_message)
+                    .setView(inputLayout)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        secret = input.text?.toString()?.trim() ?: ""
+                        latch.countDown()
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ -> latch.countDown() }
+                    .setCancelable(false)
+                    .show()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Failed to show TOTP secret dialog", e)
+                latch.countDown()
+            }
         }
 
         latch.awaitQuietly(5, TimeUnit.MINUTES)
@@ -249,6 +309,10 @@ class InternxtReauth(
         var code = ""
 
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!isUiAvailable() || isCancelled) {
+                latch.countDown()
+                return@post
+            }
             val inputLayout = TextInputLayout(context)
             inputLayout.hint = context.getString(R.string.internxt_2fa_hint)
 
@@ -259,25 +323,34 @@ class InternxtReauth(
             val padding = (16 * context.resources.displayMetrics.density).toInt()
             inputLayout.setPadding(padding, 0, padding, 0)
 
-            MaterialAlertDialogBuilder(context)
-                .setTitle(R.string.internxt_2fa_title)
-                .setMessage(R.string.internxt_2fa_message)
-                .setView(inputLayout)
-                .setPositiveButton(android.R.string.ok) { _, _ ->
-                    code = input.text?.toString()?.trim() ?: ""
-                    latch.countDown()
-                }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> latch.countDown() }
-                .setCancelable(false)
-                .show()
+            try {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.internxt_2fa_title)
+                    .setMessage(R.string.internxt_2fa_message)
+                    .setView(inputLayout)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        code = input.text?.toString()?.trim() ?: ""
+                        latch.countDown()
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ -> latch.countDown() }
+                    .setCancelable(false)
+                    .show()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Failed to show 2FA code dialog", e)
+                latch.countDown()
+            }
         }
 
         latch.awaitQuietly(5, TimeUnit.MINUTES)
         return code
     }
 
+    override fun onCancelled() {
+        dismissProgressDialogSafely()
+    }
+
     override fun onPostExecute(success: Boolean) {
-        progressDialog?.dismiss()
+        dismissProgressDialogSafely()
         if (success) {
             AppErrorNotificationManager.clearSessionExpiredNotification(context, remoteName)
             Toast.makeText(context, context.getString(R.string.internxt_reauth_success), Toast.LENGTH_SHORT).show()

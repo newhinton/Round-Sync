@@ -139,6 +139,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private final String SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT";
     private final String SAVED_SEARCH_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE";
     private final String SAVED_SEARCH_STRING = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING";
+    private final String SAVED_SEARCH_SCOPE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_SCOPE";
+    private final String SAVED_SEARCH_FILTER_TYPE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_FILTER_TYPE";
+    private final String SAVED_SEARCH_FILTER_MIN_SIZE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_FILTER_MIN_SIZE";
+    private final String SAVED_SEARCH_FILTER_MAX_AGE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_FILTER_MAX_AGE";
     private final String SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM";
     private final String SAVED_SELECTED_ITEMS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS";
     private final String SAVED_IS_IN_MOVE_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE";
@@ -420,8 +424,88 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         setBottomBarClickListeners(view);
 
         if (savedInstanceState != null && savedInstanceState.getBoolean(SAVED_SEARCH_MODE, false)) {
-            searchString = savedInstanceState.getString(SAVED_SEARCH_STRING);
+            String savedScopeName = savedInstanceState.getString(SAVED_SEARCH_SCOPE);
+            if (savedScopeName != null) {
+                try {
+                    searchScope = SearchScope.valueOf(savedScopeName);
+                } catch (IllegalArgumentException ignored) {
+                    searchScope = SearchScope.FOLDER;
+                }
+            }
+            String savedTypeName = savedInstanceState.getString(SAVED_SEARCH_FILTER_TYPE);
+            SearchFilter.TypeFilter savedType = SearchFilter.TypeFilter.ALL;
+            if (savedTypeName != null) {
+                try {
+                    savedType = SearchFilter.TypeFilter.valueOf(savedTypeName);
+                } catch (IllegalArgumentException ignored) {
+                    savedType = SearchFilter.TypeFilter.ALL;
+                }
+            }
+            long savedMinSize = savedInstanceState.getLong(SAVED_SEARCH_FILTER_MIN_SIZE, 0L);
+            long savedMaxAge = savedInstanceState.getLong(SAVED_SEARCH_FILTER_MAX_AGE, 0L);
+            currentSearchFilter = new SearchFilter(savedType, savedMinSize, savedMaxAge);
+            searchString = savedInstanceState.getString(SAVED_SEARCH_STRING, "");
             searchClicked();
+            FragmentActivity act = getActivity();
+            if (act != null) {
+                ChipGroup scopeGroup = act.findViewById(R.id.search_scope_group);
+                if (scopeGroup != null) {
+                    if (searchScope == SearchScope.RECURSIVE) {
+                        scopeGroup.check(R.id.chip_scope_recursive);
+                    } else if (searchScope == SearchScope.INDEXED) {
+                        scopeGroup.check(R.id.chip_scope_indexed);
+                    }
+                }
+                Chip typeChip = act.findViewById(R.id.chip_filter_type);
+                if (typeChip != null) {
+                    int[] typeLabels = {
+                            R.string.search_filter_all, R.string.search_filter_images, R.string.search_filter_video,
+                            R.string.search_filter_audio, R.string.search_filter_docs, R.string.search_filter_archives,
+                            R.string.search_filter_apk, R.string.search_filter_folders
+                    };
+                    int typeOrd = currentSearchFilter.getType().ordinal();
+                    if (typeOrd >= 0 && typeOrd < typeLabels.length) {
+                        typeChip.setText(typeLabels[typeOrd]);
+                    }
+                    typeChip.setChecked(currentSearchFilter.getType() != SearchFilter.TypeFilter.ALL);
+                }
+                Chip sizeChip = act.findViewById(R.id.chip_filter_size);
+                if (sizeChip != null) {
+                    long minSize = currentSearchFilter.getMinSizeBytes();
+                    if (minSize >= 100L * 1024L * 1024L) {
+                        sizeChip.setText(R.string.search_filter_size_gt_100mb);
+                    } else if (minSize >= 10L * 1024L * 1024L) {
+                        sizeChip.setText(R.string.search_filter_size_gt_10mb);
+                    } else if (minSize >= 1024L * 1024L) {
+                        sizeChip.setText(R.string.search_filter_size_gt_1mb);
+                    } else {
+                        sizeChip.setText(R.string.search_filter_size_any);
+                    }
+                    sizeChip.setChecked(minSize > 0L);
+                }
+                Chip dateChip = act.findViewById(R.id.chip_filter_date);
+                if (dateChip != null) {
+                    long day = 24L * 60L * 60L * 1000L;
+                    long maxAge = currentSearchFilter.getMaxAgeMs();
+                    if (maxAge > 0L && maxAge <= 7L * day) {
+                        dateChip.setText(R.string.search_filter_date_7d);
+                    } else if (maxAge > 0L && maxAge <= 30L * day) {
+                        dateChip.setText(R.string.search_filter_date_30d);
+                    } else if (maxAge > 0L) {
+                        dateChip.setText(R.string.search_filter_date_1y);
+                    } else {
+                        dateChip.setText(R.string.search_filter_date_any);
+                    }
+                    dateChip.setChecked(maxAge > 0L);
+                }
+            }
+            if (searchBar != null) {
+                EditText searchField = searchBar.findViewById(R.id.search_field);
+                if (searchField != null && searchString != null) {
+                    searchField.setText(searchString);
+                    searchField.setSelection(searchString.length());
+                }
+            }
         }
 
         isRunning = true;
@@ -460,6 +544,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         outState.putInt(SAVED_SYNC_DIRECTION, syncDirection);
         if (isSearchMode) {
             outState.putString(SAVED_SEARCH_STRING, searchString);
+            outState.putString(SAVED_SEARCH_SCOPE, searchScope.name());
+            outState.putString(SAVED_SEARCH_FILTER_TYPE, currentSearchFilter.getType().name());
+            outState.putLong(SAVED_SEARCH_FILTER_MIN_SIZE, currentSearchFilter.getMinSizeBytes());
+            outState.putLong(SAVED_SEARCH_FILTER_MAX_AGE, currentSearchFilter.getMaxAgeMs());
         }
         if (recyclerViewAdapter.isInSelectMode()) {
             outState.putParcelableArrayList(SAVED_SELECTED_ITEMS, new ArrayList<>(recyclerViewAdapter.getSelectedItems()));
@@ -1476,7 +1564,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (breadcrumbView != null) {
             breadcrumbView.hideFor(this);
         }
-        searchBar.setVisibility(View.GONE);
+        if (searchBar != null) {
+            searchBar.setVisibility(View.GONE);
+        }
         ((FragmentActivity) context).setTitle(originalToolbarTitle);
         showNavDrawerButtonInToolbar();
         isRunning = false;
@@ -2270,6 +2360,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         private volatile boolean isCancelled = false;
         private String mimeType;
         private String targetRemoteLabel;
+        private String loadingFileLabel;
 
         DownloadAndOpen() {
             this(-1);
@@ -2289,10 +2380,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         @Override
         protected void onPreExecute() {
             super.onPreExecute();
+            loadingFileLabel = getString(R.string.loading_file);
 
             loadingDialog = new LoadingDialog()
                     .setCanCancel(false)
-                    .setTitle(getString(R.string.loading_file))
+                    .setTitle(loadingFileLabel)
                     .setNegativeButton(getResources().getString(R.string.cancel))
                     .setOnNegativeListener(() -> {
                         cancelProcess();
@@ -2353,7 +2445,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                         fileItem.getName(),
                         0,
                         false,
-                        getString(R.string.loading_file),
+                        loadingFileLabel != null ? loadingFileLabel : "",
                         "",
                         "",
                         Collections.emptyList()
@@ -2433,6 +2525,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         public static final int OPEN_AS_AUDIO = 1;
         private int openAs;
         private LoadingDialog loadingDialog;
+        private Context appContext;
         private Intent serveIntent;
         private FileItem fileItem;
         private Intent intent;
@@ -2448,6 +2541,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         @Override
         protected void onPreExecute() {
             super.onPreExecute();
+            if (context != null) {
+                appContext = context.getApplicationContext();
+            }
             loadingDialog = new LoadingDialog()
                     .setCanCancel(false)
                     .setTitle(R.string.loading);
@@ -2459,10 +2555,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         @Override
         protected Boolean doInBackground(FileItem... fileItems) {
-            if(context == null) {
+            Context ctx = appContext != null ? appContext : (context != null ? context.getApplicationContext() : null);
+            if (ctx == null) {
                 FLog.w(TAG, "doInBackground: could not start stream, context is invalid");
                 return false;
             }
+            appContext = ctx;
             fileItem = fileItems[0];
             RemoteItem targetRemote = fileItem.getRemote() != null ? fileItem.getRemote() : remote;
             int port = allocatePort(0, false);
@@ -2470,15 +2568,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             new java.security.SecureRandom().nextBytes(tokenBytes);
             String streamToken = android.util.Base64.encodeToString(
                     tokenBytes, android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING | android.util.Base64.URL_SAFE);
-            serveIntent = new Intent(context, StreamingService.class);
+            serveIntent = new Intent(appContext, StreamingService.class);
             serveIntent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.getPath());
             serveIntent.putExtra(StreamingService.REMOTE_ARG, targetRemote);
             serveIntent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false);
             serveIntent.putExtra(StreamingService.SERVE_PORT, port);
             serveIntent.putExtra(StreamingService.SERVE_BASE_URL, streamToken);
             // GH-87: Release old stream
-            context.stopService(new Intent(context, StreamingService.class));
-            tryStartService(context, serveIntent);
+            appContext.stopService(new Intent(appContext, StreamingService.class));
+            tryStartService(appContext, serveIntent);
 
             Uri uri = Uri.parse("http://127.0.0.1:" + port)
                     .buildUpon()
@@ -2547,24 +2645,26 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             Dialogs.dismissSilently(loadingDialog);
             if (!isRunning) {
                 FLog.w(TAG, "Streaming failed: user navigated away before stream could load");
-                if (context != null && serveIntent != null) {
-                    context.stopService(serveIntent);
+                if (appContext != null && serveIntent != null) {
+                    appContext.stopService(serveIntent);
                 }
                 return;
             }
             if (success) {
                 Activity activity = getActivity();
                 if (null == activity) {
-                    if (context != null && serveIntent != null) {
-                        context.stopService(serveIntent);
+                    if (appContext != null && serveIntent != null) {
+                        appContext.stopService(serveIntent);
                     }
                     return;
                 }
                 tryStartActivityForResult(activity, intent, STREAMING_INTENT_RESULT);
             } else {
-                Toast.makeText(context, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG).show();
-                if (context != null && serveIntent != null) {
-                    context.stopService(serveIntent);
+                if (context != null && isAdded()) {
+                    Toast.makeText(context, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG).show();
+                }
+                if (appContext != null && serveIntent != null) {
+                    appContext.stopService(serveIntent);
                 }
             }
         }

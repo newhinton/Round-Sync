@@ -49,8 +49,8 @@ public class StreamingService extends IntentService {
     private final String CHANNEL_NAME = "Streaming service";
     private final int PERSISTENT_NOTIFICATION_ID = 179;
     private Rclone rclone;
-    private Process runningProcess;
-    private ServeTlsHelper.TlsMaterial activeTlsMaterial;
+    private volatile Process runningProcess;
+    private volatile ServeTlsHelper.TlsMaterial activeTlsMaterial;
     private volatile boolean stopping;
 
     /**
@@ -162,11 +162,13 @@ public class StreamingService extends IntentService {
 
         List<String> detailLines = new ArrayList<>();
         if (showNotificationText) {
-            String scheme = tlsMaterial != null ? "https" : "http";
+            String scheme = protocol == SERVE_FTP
+                    ? (tlsMaterial != null ? "ftps" : "ftp")
+                    : (tlsMaterial != null ? "https" : "http");
             String displayHost = (lanAccessEnabled && lanIp != null) ? lanIp : "127.0.0.1";
-            if (tlsMaterial != null && (protocol == SERVE_HTTP || protocol == SERVE_WEBDAV)) {
+            if (tlsMaterial != null && (protocol == SERVE_HTTP || protocol == SERVE_WEBDAV || protocol == SERVE_FTP)) {
                 StringBuilder urlSb = new StringBuilder(scheme).append("://").append(displayHost).append(':').append(port);
-                if (baseUrl != null && !baseUrl.isEmpty()) {
+                if (protocol != SERVE_FTP && baseUrl != null && !baseUrl.isEmpty()) {
                     urlSb.append('/').append(baseUrl);
                 }
                 String urlText = urlSb.toString();
@@ -255,6 +257,17 @@ public class StreamingService extends IntentService {
             }
             stopForeground(true);
         }
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        FLog.w(TAG, "onTimeout(startId=%d, fgsType=%d): stopping streaming service", startId, fgsType);
+        stopping = true;
+        Process proc = runningProcess;
+        if (proc != null) {
+            proc.destroy();
+        }
+        stopSelf(startId);
     }
 
     @Override

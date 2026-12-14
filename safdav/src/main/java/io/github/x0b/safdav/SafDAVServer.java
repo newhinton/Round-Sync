@@ -18,6 +18,7 @@ import io.github.x0b.safdav.saf.ProviderPaths;
 import io.github.x0b.safdav.xml.XmlResponseSerialization;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -27,8 +28,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -38,6 +39,7 @@ public class SafDAVServer extends NanoHTTPD {
     private static final String TAG = "SafDAVServer";
     private static final String HOSTNAME = "127.0.0.1";
     private static final String DEFAULT_MIME_TYPE = "application/octet-stream";
+    private static final String ALLOWED_METHODS = "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE";
     private static final Pattern SAFE_MIME_TYPE_PATTERN = Pattern.compile(
             "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(?:\\s*;\\s*[A-Za-z0-9._-]+=(?:[A-Za-z0-9._-]+|\"[^\"\\r\\n\\\\]*\"))*$"
     );
@@ -117,16 +119,29 @@ public class SafDAVServer extends NanoHTTPD {
         return response;
     }
 
+    private SafItem readMeta(Uri uri, boolean includeChildren) {
+        if (itemAccess instanceof DocumentsContractAccess) {
+            return ((DocumentsContractAccess) itemAccess).readMeta(uri, includeChildren);
+        }
+        return itemAccess.readMeta(uri);
+    }
+
     @Override
     public Response serve(IHTTPSession session) {
         if (!checkAuthorization(session)) {
             Log.e(TAG, "serve: request not (correctly) authenticated");
-            return closeConnection(newFixedLengthResponse(Response.Status.UNAUTHORIZED, null, null));
+            Response response = newFixedLengthResponse(Response.Status.UNAUTHORIZED, null, null);
+            response.addHeader("WWW-Authenticate", "Basic realm=\"SafDAV\"");
+            return closeConnection(response);
         }
         switch (session.getMethod()) {
             // reading methods
             case GET:
                 return onGet(session);
+            case HEAD:
+                return onHead(session);
+            case OPTIONS:
+                return onOptions(session);
             case PROPFIND:
                 return onPropFind(session);
             // writing methods
@@ -203,6 +218,15 @@ public class SafDAVServer extends NanoHTTPD {
         return newFixedLengthResponse(Response.Status.PRECONDITION_FAILED, null, null);
     }
 
+    private Response rangeNotSatisfiable(long totalLength, String signature) {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, signature + ": 416 Range Not Satisfiable");
+        }
+        Response response = newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "Range Not Satisfiable");
+        response.addHeader("Content-Range", "bytes */" + Math.max(0L, totalLength));
+        return response;
+    }
+
     private Response ok(String message, String signature) {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, signature + ": 200 Ok");
@@ -245,7 +269,50 @@ public class SafDAVServer extends NanoHTTPD {
                     + ", uri: " + session.getUri() + " }");
             Log.e(TAG, signature + ": not implemented", new Exception("Stack Trace"));
         }
-        return newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented");
+        return closeConnection(newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented"));
+    }
+
+    protected Response onOptions(IHTTPSession session) {
+        Response response = newFixedLengthResponse(Response.Status.OK, null, null);
+        response.addHeader("DAV", "1");
+        response.addHeader("Allow", ALLOWED_METHODS);
+        return response;
+    }
+
+    protected Response onHead(IHTTPSession session) {
+        String requestUri = session.getUri();
+        Uri uri;
+        try {
+            uri = paths.getUriByMappedPath(requestUri);
+        } catch (ItemNotFoundException e) {
+            return notFound("onHead");
+        }
+        SafItem file;
+        try {
+            file = readMeta(uri, false);
+        } catch (ItemNotFoundException e) {
+            return notFound("onHead");
+        } catch (SafException e) {
+            return internalError("onHead");
+        }
+        String contentType = sanitizeContentType(file.getContentType());
+        Response response = newFixedLengthResponse(Response.Status.OK, contentType, "");
+        if (!file.isCollection()) {
+            long length = file.getLength();
+            if (length >= 0) {
+                response.addHeader("Content-Length", Long.toString(length));
+                response.addHeader("Accept-Ranges", "bytes");
+            }
+            String etag = file.getETag();
+            if (etag != null && !etag.isEmpty()) {
+                response.addHeader("ETag", "\"" + sanitizeHeaderToken(etag) + "\"");
+            }
+        }
+        String lastModified = file.getLastModified();
+        if (lastModified != null && !lastModified.isEmpty()) {
+            response.addHeader("Last-Modified", sanitizeHeaderToken(lastModified));
+        }
+        return response;
     }
 
     /**
@@ -260,24 +327,143 @@ public class SafDAVServer extends NanoHTTPD {
             return notFound("onGet");
         }
         SafItem file;
+        try {
+            file = readMeta(uri, false);
+        } catch (ItemNotFoundException e) {
+            return notFound("onGet");
+        } catch (SafException e) {
+            return internalError("onGet");
+        }
+
+        String contentType = sanitizeContentType(file.getContentType());
+        long length = file.getLength();
+        String rangeHeader = session.getHeaders().get("range");
+        long rangeStart = -1L;
+        long rangeEnd = -1L;
+        boolean hasRange = false;
+
+        if (rangeHeader != null && length >= 0 && rangeHeader.startsWith("bytes=") && !rangeHeader.contains(",")) {
+            String spec = rangeHeader.substring("bytes=".length()).trim();
+            String[] parts = spec.split("-", -1);
+            if (parts.length == 2) {
+                String startPart = parts[0].trim();
+                String endPart = parts[1].trim();
+                try {
+                    if (length == 0) {
+                        return rangeNotSatisfiable(0L, "onGet");
+                    }
+                    if (startPart.isEmpty() && !endPart.isEmpty()) {
+                        long suffix = Long.parseLong(endPart);
+                        if (suffix <= 0) {
+                            return rangeNotSatisfiable(length, "onGet");
+                        }
+                        rangeStart = Math.max(0L, length - suffix);
+                        rangeEnd = length - 1L;
+                        hasRange = true;
+                    } else if (!startPart.isEmpty()) {
+                        rangeStart = Long.parseLong(startPart);
+                        rangeEnd = endPart.isEmpty() ? length - 1L : Math.min(Long.parseLong(endPart), length - 1L);
+                        if (rangeStart < 0 || rangeStart >= length || rangeEnd < rangeStart) {
+                            return rangeNotSatisfiable(length, "onGet");
+                        }
+                        hasRange = true;
+                    }
+                } catch (NumberFormatException e) {
+                    return rangeNotSatisfiable(length, "onGet");
+                }
+            }
+        }
+
         InputStream stream;
         try {
-            file = itemAccess.readMeta(uri);
             stream = itemAccess.readFile(file);
         } catch (ItemNotFoundException e) {
             return notFound("onGet");
         } catch (SafException e) {
             return internalError("onGet");
         }
-        if (null != stream) {
-            String contentType = sanitizeContentType(file.getContentType());
-            long length = file.getLength();
-            if (length < 0) {
-                return newChunkedResponse(Response.Status.OK, contentType, stream);
-            }
-            return newFixedLengthResponse(Response.Status.OK, contentType, stream, length);
+        if (null == stream) {
+            return badRequest("onGet");
         }
-        return badRequest("onGet");
+
+        if (hasRange) {
+            try {
+                skipFully(stream, rangeStart);
+            } catch (IOException e) {
+                try {
+                    stream.close();
+                } catch (IOException ignored) {
+                }
+                return rangeNotSatisfiable(length, "onGet");
+            }
+            long rangeLength = rangeEnd - rangeStart + 1L;
+            InputStream bounded = new BoundedInputStream(stream, rangeLength);
+            Response response = newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, contentType, bounded, rangeLength);
+            response.addHeader("Accept-Ranges", "bytes");
+            response.addHeader("Content-Range", "bytes " + rangeStart + "-" + rangeEnd + "/" + length);
+            return response;
+        }
+
+        if (length < 0) {
+            return newChunkedResponse(Response.Status.OK, contentType, stream);
+        }
+        Response response = newFixedLengthResponse(Response.Status.OK, contentType, stream, length);
+        response.addHeader("Accept-Ranges", "bytes");
+        return response;
+    }
+
+    private static void skipFully(InputStream stream, long bytesToSkip) throws IOException {
+        long remaining = bytesToSkip;
+        byte[] discard = null;
+        while (remaining > 0) {
+            long skipped = stream.skip(remaining);
+            if (skipped > 0) {
+                remaining -= skipped;
+            } else {
+                if (discard == null) {
+                    discard = new byte[4096];
+                }
+                int read = stream.read(discard, 0, (int) Math.min(discard.length, remaining));
+                if (read < 0) {
+                    throw new IOException("Unexpected EOF while skipping range offset");
+                }
+                remaining -= read;
+            }
+        }
+    }
+
+    private static final class BoundedInputStream extends FilterInputStream {
+        private long remaining;
+
+        BoundedInputStream(InputStream in, long maxBytes) {
+            super(in);
+            this.remaining = maxBytes;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) {
+                return -1;
+            }
+            int value = super.read();
+            if (value >= 0) {
+                remaining--;
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (remaining <= 0) {
+                return -1;
+            }
+            int toRead = (int) Math.min(len, remaining);
+            int read = super.read(b, off, toRead);
+            if (read > 0) {
+                remaining -= read;
+            }
+            return read;
+        }
     }
 
     private Response closeBadRequest() {
@@ -323,7 +509,7 @@ public class SafDAVServer extends NanoHTTPD {
         } else {
             try {
                 Uri uri = paths.getUriByMappedPath(path);
-                directory = itemAccess.readMeta(uri);
+                directory = readMeta(uri, depth > 0);
             } catch (ItemNotFoundException e) {
                 return notFound("onPropFind");
             } catch (FileAccessError e) {
@@ -354,11 +540,13 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             itemAccess.createDirectory(uri);
         } catch (ItemNotFoundException e) {
-            return notFound("onMkCol");
+            return conflict("onMkCol");
         } catch (ItemExistsException e) {
             return notAllowed("onMkCol");
         } catch (SecurityException | IllegalStateException e) {
             return forbidden("onMkCol");
+        } catch (SafException e) {
+            return internalError("onMkCol");
         }
         return created("onMkCol");
     }
@@ -380,6 +568,8 @@ public class SafDAVServer extends NanoHTTPD {
             return internalError("onDelete");
         } catch (ItemNotFoundException e) {
             return notFound("onDelete");
+        } catch (SecurityException | IllegalStateException | UnsupportedOperationException e) {
+            return forbidden("onDelete");
         }
         return noContent("onDelete");
     }
@@ -388,8 +578,12 @@ public class SafDAVServer extends NanoHTTPD {
         String path = session.getUri();
         String mime = session.getHeaders().get("content-type");
         String lengthValue = session.getHeaders().get("content-length");
+        String transferEncoding = session.getHeaders().get("transfer-encoding");
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "onPut: PUT " + path + "; " + mime + "; " + lengthValue + " byte");
+        }
+        if (transferEncoding != null && !transferEncoding.trim().isEmpty()) {
+            return closeConnection(newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented"));
         }
         InputStream is = session.getInputStream();
         long length;
@@ -418,17 +612,22 @@ public class SafDAVServer extends NanoHTTPD {
             String name = path.substring(path.lastIndexOf('/') + 1);
             boolean existed = false;
             try {
-                item = itemAccess.readMeta(uri);
+                item = readMeta(uri, false);
                 existed = true;
             } catch (ItemNotFoundException e) {
                 item = null;
             }
             if (existed) {
+                if (item.isCollection()) {
+                    return closeConnection(notAllowed("onPut"));
+                }
                 itemAccess.writeFile(item.getUri(), is, length);
-                item = itemAccess.readMeta(uri);
+                item = readMeta(uri, false);
             } else {
                 item = itemAccess.createFile(uri, name, mime, is, length);
             }
+        } catch (SecurityException | IllegalStateException e) {
+            return closeConnection(forbidden("onPut"));
         } catch (SafException e) {
             return closeConnection(internalError("onPut"));
         }
@@ -467,30 +666,61 @@ public class SafDAVServer extends NanoHTTPD {
             return forbidden("onMove");
         }
 
-        boolean exists = true;
+        SafItem srcMeta;
         try {
-            itemAccess.readMeta(dst);
+            srcMeta = readMeta(src, false);
         } catch (ItemNotFoundException e) {
-            exists = false;
-        }
-        if (noOverwrite && exists) {
-            return preconditionFailed("onMove");
+            return notFound("onMove");
+        } catch (SecurityException | IllegalStateException e) {
+            return forbidden("onMove");
+        } catch (SafException e) {
+            return internalError("onMove");
         }
 
-        if (exists) {
-            try {
-                itemAccess.deleteItem(dst);
-            } catch (ItemNotFoundException ignored) {
-                exists = false;
-            } catch (SecurityException | IllegalStateException e) {
-                return forbidden("onMove");
-            } catch (SafException e) {
-                return internalError("onMove");
+        SafItem dstMeta = null;
+        boolean exists = true;
+        try {
+            dstMeta = readMeta(dst, false);
+        } catch (ItemNotFoundException e) {
+            exists = false;
+        } catch (SecurityException | IllegalStateException e) {
+            return forbidden("onMove");
+        } catch (SafException e) {
+            return internalError("onMove");
+        }
+
+        boolean sameResource = exists
+                && srcMeta != null && dstMeta != null
+                && srcMeta.getUri() != null && srcMeta.getUri().equals(dstMeta.getUri());
+        boolean sameParentCaseOnlyRename = exists && isSameParentCaseOnlyRename(src, dst);
+
+        if (sameResource && !sameParentCaseOnlyRename) {
+            return forbidden("onMove");
+        }
+
+        if (!sameParentCaseOnlyRename) {
+            if (noOverwrite && exists) {
+                return preconditionFailed("onMove");
+            }
+            if (exists) {
+                try {
+                    itemAccess.deleteItem(dst);
+                } catch (ItemNotFoundException ignored) {
+                    exists = false;
+                } catch (SecurityException | IllegalStateException e) {
+                    return forbidden("onMove");
+                } catch (SafException e) {
+                    return internalError("onMove");
+                }
             }
         }
 
         try {
-            itemAccess.moveItem(src, dst);
+            if (sameParentCaseOnlyRename) {
+                itemAccess.renameItem(src, dst);
+            } else {
+                itemAccess.moveItem(src, dst);
+            }
         } catch (ItemNotFoundException e) {
             return notFound("onMove");
         } catch (SecurityException | IllegalStateException e) {
@@ -504,6 +734,27 @@ public class SafDAVServer extends NanoHTTPD {
         } else {
             return created("onMove");
         }
+    }
+
+    private static boolean isSameParentCaseOnlyRename(Uri src, Uri dst) {
+        if (!ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(src.getAuthority())
+                || !ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(dst.getAuthority())) {
+            return false;
+        }
+        List<String> srcSegs = src.getPathSegments();
+        List<String> dstSegs = dst.getPathSegments();
+        if (srcSegs == null || dstSegs == null || srcSegs.size() != dstSegs.size() || srcSegs.size() < 2) {
+            return false;
+        }
+        int last = srcSegs.size() - 1;
+        for (int i = 0; i < last; i++) {
+            if (!srcSegs.get(i).equals(dstSegs.get(i))) {
+                return false;
+            }
+        }
+        String srcLast = srcSegs.get(last);
+        String dstLast = dstSegs.get(last);
+        return !srcLast.equals(dstLast) && srcLast.equalsIgnoreCase(dstLast);
     }
 
     @VisibleForTesting
@@ -567,19 +818,24 @@ public class SafDAVServer extends NanoHTTPD {
 
     private static final class BoundedAsyncRunner implements AsyncRunner {
         private final Set<ClientHandler> running = Collections.synchronizedSet(new HashSet<>());
-        private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                2,
-                16,
-                60L,
-                TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(64),
-                r -> {
-                    Thread t = new Thread(r, "SafDAV-worker");
-                    t.setDaemon(true);
-                    return t;
-                },
-                new ThreadPoolExecutor.AbortPolicy()
-        );
+        private final ThreadPoolExecutor executor;
+
+        BoundedAsyncRunner() {
+            executor = new ThreadPoolExecutor(
+                    16,
+                    16,
+                    60L,
+                    TimeUnit.SECONDS,
+                    new SynchronousQueue<>(),
+                    r -> {
+                        Thread t = new Thread(r, "SafDAV-worker");
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    new ThreadPoolExecutor.AbortPolicy()
+            );
+            executor.allowCoreThreadTimeOut(true);
+        }
 
         @Override
         public void closeAll() {

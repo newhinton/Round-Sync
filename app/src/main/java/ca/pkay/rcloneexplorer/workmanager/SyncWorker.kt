@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
@@ -97,7 +98,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val statusObject = StatusObject(mContext)
     @Volatile private var failureReason = FAILURE_REASON.NO_FAILURE
     private val endNotificationAlreadyPosted = AtomicBoolean()
-    private val ongoingNotificationID = Random().nextInt()
+    private val ongoingNotificationID = Random().nextInt(Int.MAX_VALUE - 1) + 1
 
 
     // Task
@@ -521,7 +522,16 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            setForegroundAsync(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+            try {
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    ForegroundInfo(ongoingNotificationID, it)
+                }
+                setForegroundAsync(info)
+            } catch (e: Exception) {
+                FLog.w(TAG, "Failed to update foreground notification", e)
+            }
         }
     }
 
@@ -552,6 +562,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                         val connection = WifiConnectivitiyUtil.dataConnection(context.applicationContext)
                         if (connection != WifiConnectivitiyUtil.Connection.CONNECTED) {
                             failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                            rcloneProcess.stop()
                         }
                     }
                 }

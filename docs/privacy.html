@@ -3,15 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Privacy Policy — CloudBridge</title>
+  <meta name="description" content="CloudBridge privacy policy: no analytics, no ads, no personal data collection, and a full breakdown of Android permissions.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to main content</a>
 <header class="site">
   <div class="inner">
-    <h1>CloudBridge</h1>
+    <a class="brand" href="index.html">CloudBridge</a>
     <p>A cloud file manager for Android, powered by rclone.</p>
-    <nav class="site">
+    <nav class="site" aria-label="Primary">
       <a href="index.html">Home</a>
       <a href="internals.html">How it works</a>
       <a href="privacy.html" aria-current="page">Privacy policy</a>
@@ -20,8 +24,8 @@
   </div>
 </header>
 
-<main>
-  <h2>Privacy Policy for CloudBridge</h2>
+<main id="main">
+  <h1>Privacy Policy for CloudBridge</h1>
   <p><strong>Last updated: September 6, 2026</strong></p>
 
   <p>
@@ -72,15 +76,22 @@
   </p>
 
   <h2>5. Permissions and why the app needs them</h2>
-  <table>
-    <tr><th>Permission</th><th>Purpose</th></tr>
-    <tr><td><code>INTERNET</code> / <code>ACCESS_NETWORK_STATE</code> / <code>ACCESS_WIFI_STATE</code></td><td>Connecting to your cloud providers; checking connection state before transfers.</td></tr>
-    <tr><td><code>MANAGE_EXTERNAL_STORAGE</code> / <code>WRITE_EXTERNAL_STORAGE</code></td><td>Core feature: managing files on local storage, SD cards and USB devices. Without broad file access, a file manager cannot work. Access is used only for the files and folders you act on.</td></tr>
-    <tr><td><code>POST_NOTIFICATIONS</code></td><td>Showing transfer, sync and update notifications.</td></tr>
-    <tr><td><code>FOREGROUND_SERVICE</code> / <code>FOREGROUND_SERVICE_DATA_SYNC</code> / <code>WAKE_LOCK</code></td><td>Running syncs and transfers reliably in the background while you can watch their progress.</td></tr>
-    <tr><td><code>RECEIVE_BOOT_COMPLETED</code> / <code>SCHEDULE_EXACT_ALARM</code></td><td>Restarting your scheduled sync tasks after a device reboot and running them at the configured times.</td></tr>
-    <tr><td><code>REQUEST_IGNORE_BATTERY_OPTIMIZATIONS</code></td><td>Optional: lets long-running background syncs continue when the device dozes. The app asks before this is enabled.</td></tr>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th scope="col">Permission</th><th scope="col">Purpose</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>INTERNET</code> / <code>ACCESS_NETWORK_STATE</code> / <code>ACCESS_WIFI_STATE</code></td><td>Connecting to your cloud providers; checking connection state before transfers.</td></tr>
+        <tr><td><code>MANAGE_EXTERNAL_STORAGE</code> / <code>WRITE_EXTERNAL_STORAGE</code></td><td>Core feature: managing files on local storage, SD cards and USB devices. Without broad file access, a file manager cannot work. Access is used only for the files and folders you act on.</td></tr>
+        <tr><td><code>POST_NOTIFICATIONS</code></td><td>Showing transfer, sync and update notifications.</td></tr>
+        <tr><td><code>FOREGROUND_SERVICE</code> / <code>FOREGROUND_SERVICE_DATA_SYNC</code> / <code>WAKE_LOCK</code></td><td>Running syncs and transfers reliably in the background while you can watch their progress.</td></tr>
+        <tr><td><code>RECEIVE_BOOT_COMPLETED</code> / <code>SCHEDULE_EXACT_ALARM</code></td><td>Restarting your scheduled sync tasks after a device reboot and running them at the configured times.</td></tr>
+        <tr><td><code>REQUEST_IGNORE_BATTERY_OPTIMIZATIONS</code></td><td>Optional: lets long-running background syncs continue when the device dozes. The app asks before this is enabled.</td></tr>
+        <tr><td><code>REQUEST_INSTALL_PACKAGES</code></td><td>Included in <code>oss</code> builds only so you can open local <code>.apk</code> files from the file manager; never used for self-updating. Removed in Google Play builds.</td></tr>
+      </tbody>
+    </table>
+  </div>
 
   <h2>6. Google Play</h2>
   <p>

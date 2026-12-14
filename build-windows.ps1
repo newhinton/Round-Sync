@@ -1,9 +1,8 @@
-# Windows Build Script for Session Guardian
+# Windows Build Script for CloudBridge
 # Run from CloudBridge directory in PowerShell
 
 Write-Host "=======================================" -ForegroundColor Cyan
 Write-Host "CloudBridge Build Script" -ForegroundColor Cyan
-Write-Host "Session Guardian Edition" -ForegroundColor Cyan
 Write-Host "=======================================" -ForegroundColor Cyan
 Write-Host ""
 
@@ -44,7 +43,7 @@ Write-Host ""
 Write-Host "[2/6] Select build target:" -ForegroundColor Yellow
 Write-Host "  1 - Full build (all APKs)" -ForegroundColor White
 Write-Host "  2 - ARM64 only (for Pixel 9, faster)" -ForegroundColor White
-Write-Host "  3 - Reuse existing jniLibs or build librclone.so locally via Gradle" -ForegroundColor Cyan
+Write-Host "  3 - Reuse existing app\lib\arm64-v8a\librclone.so or build via Gradle" -ForegroundColor Cyan
 Write-Host "  4 - Clean build (delete caches)" -ForegroundColor White
 Write-Host "  5 - Exit" -ForegroundColor White
 
@@ -116,7 +115,7 @@ switch ($choice) {
 
         Write-Host ""
         Write-Host "[6/6] Building APK for ARM64..." -ForegroundColor Yellow
-        .\gradlew.bat :app:assembleOssDebugArm64V8a
+        .\gradlew.bat :app:assembleOssDebug -PtargetAbi=arm64-v8a
 
         if ($LASTEXITCODE -eq 0) {
             Write-Host ""
@@ -148,19 +147,19 @@ switch ($choice) {
         Write-Host "[3/6] Building ARM64 native rclone library via Gradle..." -ForegroundColor Yellow
         Write-Host ""
 
-        if (-not (Test-Path "app\src\main\jniLibs\arm64-v8a\librclone.so")) {
+        if (-not (Test-Path "app\lib\arm64-v8a\librclone.so")) {
             Write-Host "[4/6] Compiling librclone.so via :rclone:buildArm64..." -ForegroundColor Yellow
             .\gradlew.bat :rclone:buildArm64
             if ($LASTEXITCODE -ne 0) {
                 exit 1
             }
         } else {
-            Write-Host "Using existing app\src\main\jniLibs\arm64-v8a\librclone.so." -ForegroundColor Green
+            Write-Host "Using existing app\lib\arm64-v8a\librclone.so." -ForegroundColor Green
         }
 
         Write-Host ""
         Write-Host "[5/6] Building APK for ARM64..." -ForegroundColor Yellow
-        .\gradlew.bat :app:assembleOssDebugArm64V8a
+        .\gradlew.bat :app:assembleOssDebug -PtargetAbi=arm64-v8a
 
         if ($LASTEXITCODE -eq 0) {
             Write-Host ""

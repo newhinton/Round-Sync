@@ -26,6 +26,8 @@ public class TriggerFragment extends Fragment {
 
     private View fragmentView;
     private DatabaseHandler dbHandler;
+    private TriggerRecyclerViewAdapter recyclerViewAdapter;
+    private boolean doTasksExist = false;
 
 
     public TriggerFragment() {
@@ -76,16 +78,19 @@ public class TriggerFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
-        updateVisibilities(fragmentView);
         populateTriggerList(fragmentView);
+        updateVisibilities(fragmentView);
     }
 
     private void updateVisibilities(View view){
+        if (view == null) {
+            return;
+        }
         if(dbHandler == null){
             dbHandler = new DatabaseHandler(view.getContext());
         }
 
-        boolean doTasksExist = false;
+        doTasksExist = false;
 
         view.findViewById(R.id.layout_empty).setVisibility(View.GONE);
         view.findViewById(R.id.layout_error).setVisibility(View.GONE);
@@ -104,14 +109,25 @@ public class TriggerFragment extends Fragment {
         }
 
         if(doTasksExist) {
-            //then check triggers
-            if(dbHandler.getAllTrigger().size() == 0){
-                view.findViewById(R.id.layout_empty).setVisibility(View.VISIBLE);
-            } else {
-                view.findViewById(R.id.layout_triggerlist).setVisibility(View.VISIBLE);
-            }
+            updateTriggerListVisibility(view);
         }
 
+    }
+
+    private void updateTriggerListVisibility(View view) {
+        if (view == null || !doTasksExist) {
+            return;
+        }
+        boolean isEmpty = recyclerViewAdapter != null
+                ? recyclerViewAdapter.getItemCount() == 0
+                : dbHandler.getAllTrigger().isEmpty();
+        if (isEmpty) {
+            view.findViewById(R.id.layout_empty).setVisibility(View.VISIBLE);
+            view.findViewById(R.id.layout_triggerlist).setVisibility(View.GONE);
+        } else {
+            view.findViewById(R.id.layout_empty).setVisibility(View.GONE);
+            view.findViewById(R.id.layout_triggerlist).setVisibility(View.VISIBLE);
+        }
     }
 
     private void populateTriggerList(View v){
@@ -123,11 +139,23 @@ public class TriggerFragment extends Fragment {
         RecyclerView recyclerView =  v.findViewById(R.id.trigger_list);
         recyclerView.setLayoutManager(new LinearLayoutManager(c));
 
-        TriggerRecyclerViewAdapter recyclerViewAdapter = new TriggerRecyclerViewAdapter(dbHandler.getAllTrigger(), c);
+        recyclerViewAdapter = new TriggerRecyclerViewAdapter(dbHandler.getAllTrigger(), c);
         recyclerView.setAdapter(recyclerViewAdapter);
-        recyclerView.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
-            @Override public void onChildViewAttachedToWindow(final View view) { updateVisibilities(fragmentView); }
-            @Override public void onChildViewDetachedFromWindow(View view) { updateVisibilities(fragmentView); }
+        recyclerViewAdapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+            @Override
+            public void onChanged() {
+                updateTriggerListVisibility(fragmentView);
+            }
+
+            @Override
+            public void onItemRangeInserted(int positionStart, int itemCount) {
+                updateTriggerListVisibility(fragmentView);
+            }
+
+            @Override
+            public void onItemRangeRemoved(int positionStart, int itemCount) {
+                updateTriggerListVisibility(fragmentView);
+            }
         });
     }
 }

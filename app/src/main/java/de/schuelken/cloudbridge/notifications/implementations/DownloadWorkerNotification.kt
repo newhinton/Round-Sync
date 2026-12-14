@@ -34,9 +34,9 @@ class DownloadWorkerNotification(var context: Context) : WorkerNotification(cont
 
         val transfers = statusObject.getTotalTransfers()
         val message = if (transfers <= 1 && !fileItem.isDir) {
-            statusObject.getTransfers().toString()
-        } else {
             fileItem.name
+        } else {
+            statusObject.getTransfers().toString()
         }
         return mContext.resources.getQuantityString(
                 R.plurals.worker_download_success_message,

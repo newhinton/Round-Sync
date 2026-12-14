@@ -91,8 +91,7 @@
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".Services.ThumbnailsLoadingService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:exported="false" />
         <service
             android:name=".Services.TriggerService"
             android:exported="false"

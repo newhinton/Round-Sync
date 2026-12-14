@@ -1,7 +1,9 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import ca.pkay.rcloneexplorer.Rclone
 import android.os.AsyncTask
 import ca.pkay.rcloneexplorer.R
@@ -148,7 +150,7 @@ class ConfigCreate internal constructor(
         var result = ""
         var isDone = false
 
-        while (!isDone) {
+        while (!isDone && !isCancelled) {
             val options = arrayListOf("--non-interactive", "--no-obscure")
             if (state.isNotEmpty()) {
                 options.add("--continue")
@@ -160,6 +162,11 @@ class ConfigCreate internal constructor(
 
             FLog.d(TAG, "Running Internxt config update")
             val proc = mRclone.config("update", options) ?: return false
+            process = proc
+            if (isCancelled) {
+                destroyCompat(proc)
+                return false
+            }
 
             val jsonOutput = java.lang.StringBuilder()
             // Read stdout (JSON output from rclone)
@@ -198,6 +205,11 @@ class ConfigCreate internal constructor(
             val completed = waitForCompat(proc, 120_000L)
             outputReader.join(1000)
             errorReader.join(1000)
+
+            if (isCancelled) {
+                destroyCompat(proc)
+                return false
+            }
 
             if (!completed) {
                 FLog.e(TAG, "Config update timed out")
@@ -252,7 +264,23 @@ class ConfigCreate internal constructor(
                 return false
             }
         }
-        return true
+        return isDone && !isCancelled
+    }
+
+    private fun findActivity(ctx: Context): Activity? {
+        var current: Context? = ctx
+        while (current is ContextWrapper) {
+            if (current is Activity) {
+                return current
+            }
+            current = current.baseContext
+        }
+        return null
+    }
+
+    private fun isUiAvailable(): Boolean {
+        val activity = findActivity(mContext) ?: return false
+        return !activity.isFinishing && !activity.isDestroyed
     }
 
     private fun getAuthPreferenceFromUser(): String {
@@ -260,6 +288,10 @@ class ConfigCreate internal constructor(
         var choice = "CANCEL"
 
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!isUiAvailable() || isCancelled) {
+                latch.countDown()
+                return@post
+            }
             val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(mContext)
             builder.setTitle(R.string.internxt_auth_method_title)
 
@@ -282,7 +314,12 @@ class ConfigCreate internal constructor(
                 latch.countDown()
             }
             builder.setCancelable(false)
-            builder.show()
+            try {
+                builder.show()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Failed to show auth preference dialog", e)
+                latch.countDown()
+            }
         }
 
         try {
@@ -298,6 +335,10 @@ class ConfigCreate internal constructor(
         var secret = ""
         
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!isUiAvailable() || isCancelled) {
+                latch.countDown()
+                return@post
+            }
             val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(mContext)
             builder.setTitle(R.string.internxt_totp_secret_title)
             builder.setMessage(R.string.internxt_totp_secret_message)
@@ -321,7 +362,12 @@ class ConfigCreate internal constructor(
                 latch.countDown()
             }
             builder.setCancelable(false)
-            builder.show()
+            try {
+                builder.show()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Failed to show TOTP secret dialog", e)
+                latch.countDown()
+            }
         }
         
         try {
@@ -337,6 +383,10 @@ class ConfigCreate internal constructor(
         var code = ""
         
         android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (!isUiAvailable() || isCancelled) {
+                latch.countDown()
+                return@post
+            }
             val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(mContext)
             builder.setTitle(R.string.internxt_2fa_title)
             builder.setMessage(R.string.internxt_2fa_message)
@@ -360,7 +410,12 @@ class ConfigCreate internal constructor(
                 latch.countDown()
             }
             builder.setCancelable(false)
-            builder.show()
+            try {
+                builder.show()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Failed to show 2FA code dialog", e)
+                latch.countDown()
+            }
         }
         
         try {

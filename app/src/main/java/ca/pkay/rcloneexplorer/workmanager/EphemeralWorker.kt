@@ -101,7 +101,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private val statusObject = StatusObject(mContext)
     @Volatile private var failureReason = FAILURE_REASON.NO_FAILURE
     private val endNotificationAlreadyPosted = AtomicBoolean()
-    private val ongoingNotificationID = Random.nextInt()
+    private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
 
 
     private var mTitle: String = mNotificationManager?.initialTitle ?: ""
@@ -139,6 +139,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         if (inputData.keyValueMap.containsKey(EPHEMERAL_TYPE)){
             val type = Type.valueOf(inputData.getString(EPHEMERAL_TYPE) ?: "")
             mNotificationManager = prepareNotificationManager(type)
+            mNotificationManager?.generateChannels()
 
             val remoteItem = getRemoteitemFromParcel(REMOTE)
             if(remoteItem == null){
@@ -583,14 +584,16 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     // Creates an instance of ForegroundInfo which can be used to update the
     // ongoing notification.
     private fun updateForegroundNotification(notification: Notification?) {
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            notification?.let {
-                setForegroundAsync(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
-            }
-        } else {
-            notification?.let {
-                setForegroundAsync(ForegroundInfo(ongoingNotificationID, it))
+        notification?.let {
+            try {
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    ForegroundInfo(ongoingNotificationID, it)
+                }
+                setForegroundAsync(info)
+            } catch (e: Exception) {
+                FLog.w(tag(), "Failed to update foreground notification", e)
             }
         }
     }
@@ -630,6 +633,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                         val connection = WifiConnectivitiyUtil.dataConnection(context.applicationContext)
                         if (connection != WifiConnectivitiyUtil.Connection.CONNECTED) {
                             failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+                            rcloneProcess.stop()
                         }
                     }
                 }

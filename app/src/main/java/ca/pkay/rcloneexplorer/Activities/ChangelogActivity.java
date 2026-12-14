@@ -19,6 +19,7 @@ public class ChangelogActivity extends AppCompatActivity {
             setContentView(R.layout.activity_changelog);
         } catch (Exception e) {
             MarkdownView.closeOnMissingWebView(this, e);
+            return;
         }
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);

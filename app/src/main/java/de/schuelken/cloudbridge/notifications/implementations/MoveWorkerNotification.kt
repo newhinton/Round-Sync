@@ -35,7 +35,7 @@ class MoveWorkerNotification(var context: Context) : WorkerNotification(context)
     override fun generateSuccessMessage(statusObject: StatusObject, fileItem: FileItem): String {
         return mContext.resources.getQuantityString(
                 R.plurals.worker_move_success_message,
-                statusObject.getDeletions(),
+                statusObject.getTransfers().coerceAtLeast(1),
                 fileItem.name
         )
     }

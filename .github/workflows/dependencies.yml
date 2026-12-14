@@ -18,9 +18,15 @@ jobs:
       - name: Verify build.gradle changed
         id: changeDetection
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "workflow_dispatch triggered; running dependency build unconditionally"
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             DIFF_RANGE="${BEFORE_SHA}..HEAD"
           else
@@ -45,8 +51,9 @@ jobs:
           submodules: true
       - name: Read Go version from project
         run: |
+          set -euo pipefail
           GO_VERSION=$(grep -E "^de\.schuelken\.cloudbridge\.goVersion=" gradle.properties | cut -d'=' -f2)
-          echo "GO_VERSION=$GO_VERSION" >> $GITHUB_ENV
+          echo "GO_VERSION=$GO_VERSION" >> "$GITHUB_ENV"
           echo "Go version: $GO_VERSION"
       - name: Set up JDK 21
         uses: actions/setup-java@17f84c3641ba7b8f6deff6309fc4c864478f5d62 # v3
@@ -63,6 +70,7 @@ jobs:
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install NDK from gradle.properties
         run: |
+          set -euo pipefail
           NDK_VERSION="$(grep -E "^de\.schuelken\.cloudbridge\.ndkVersion=" gradle.properties | cut -d'=' -f2)"
           sdkmanager "ndk;${NDK_VERSION}"
       - name: Build app

@@ -86,7 +86,8 @@
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/text_input_layout_user"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content" >
+            android:layout_height="wrap_content"
+            app:helperText="@string/optional">
 
             <EditText
                 android:id="@+id/edit_text_user"
@@ -94,22 +95,15 @@
                 android:layout_height="wrap_content"
                 android:inputType="text"
                 tools:text="Username" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingStart="8dp"
-                android:paddingEnd="0dp"
-                android:text="@string/optional"
-                android:textSize="12sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/text_input_layout_password"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:passwordToggleEnabled="true"
-            app:passwordToggleTint="?attr/colorOnSurfaceVariant">
+            app:helperText="@string/optional"
+            app:endIconMode="password_toggle"
+            app:endIconTint="?attr/colorOnSurfaceVariant">
 
             <EditText
                 android:id="@+id/edit_text_password"
@@ -117,14 +111,6 @@
                 android:layout_height="wrap_content"
                 android:inputType="textPassword"
                 tools:text="Username" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingStart="8dp"
-                android:paddingEnd="0dp"
-                android:text="@string/optional"
-                android:textSize="12sp" />
         </com.google.android.material.textfield.TextInputLayout>
 
     </LinearLayout>

@@ -626,6 +626,9 @@ public class RemoteFolderPickerFragment extends Fragment implements   FileExplor
     public void onAttach(Context context) {
         super.onAttach(context);
         this.context = context;
+        if (context instanceof FolderSelectorCallback) {
+            mSelectedFolderCallback = (FolderSelectorCallback) context;
+        }
     }
 
     @Override

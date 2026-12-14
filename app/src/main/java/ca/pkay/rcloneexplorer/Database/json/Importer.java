@@ -45,7 +45,9 @@ public class Importer {
                 safeTasks.add(task);
             }
         }
-        new DatabaseHandler(context).replaceAll(triggers, filters, safeTasks);
+        try (DatabaseHandler dbHandler = new DatabaseHandler(context)) {
+            dbHandler.replaceAll(triggers, filters, safeTasks);
+        }
     }
 
     @VisibleForTesting

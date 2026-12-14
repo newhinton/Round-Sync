@@ -203,37 +203,89 @@ public class Rclone {
             }
             return false;
         }
-        if ("alias".equals(type) || "crypt".equals(type) || "cache".equals(type)) {
-            String target = obj.optString("remote");
-            if (target.isEmpty()) {
+        if (isSingleTargetWrapperType(type)) {
+            String target = obj.optString("remote").trim();
+            return targetResolvesToAppDataDir(config, target, extraPath, depth);
+        }
+        if (isMultiUpstreamWrapperType(type)) {
+            String upstreams = obj.optString("upstreams").trim();
+            if (upstreams.isEmpty()) {
                 return false;
             }
-            int colon = target.indexOf(':');
-            if (colon < 0) {
-                if (isPathInsideAppDataDir(context, target)) {
+            for (String rawEntry : upstreams.split("\\s+")) {
+                String entry = normalizeUpstreamEntry(type, rawEntry);
+                if (targetResolvesToAppDataDir(config, entry, extraPath, depth)) {
                     return true;
                 }
-                if (extraPath != null && !extraPath.isEmpty()) {
-                    String combined = new File(target, extraPath).getPath();
-                    if (isPathInsideAppDataDir(context, combined)) {
-                        return true;
-                    }
-                }
-                return false;
             }
-            String nextRemote = target.substring(0, colon);
-            String targetPath = target.substring(colon + 1);
-            String combinedSubPath;
-            if (extraPath == null || extraPath.isEmpty()) {
-                combinedSubPath = targetPath;
-            } else if (targetPath.isEmpty()) {
-                combinedSubPath = extraPath;
-            } else {
-                combinedSubPath = targetPath.endsWith("/") ? targetPath + extraPath : targetPath + "/" + extraPath;
-            }
-            return remoteResolvesToAppDataDir(config, nextRemote, combinedSubPath, depth + 1);
+            return false;
         }
         return false;
+    }
+
+    private static boolean isSingleTargetWrapperType(@Nullable String type) {
+        return "alias".equals(type) || "crypt".equals(type) || "cache".equals(type)
+                || "chunker".equals(type) || "compress".equals(type) || "hasher".equals(type);
+    }
+
+    private static boolean isMultiUpstreamWrapperType(@Nullable String type) {
+        return "union".equals(type) || "combine".equals(type);
+    }
+
+    private static boolean isWrapperRemoteType(@Nullable String type) {
+        return isSingleTargetWrapperType(type) || isMultiUpstreamWrapperType(type);
+    }
+
+    private static String normalizeUpstreamEntry(@NonNull String wrapperType, @NonNull String rawEntry) {
+        String entry = rawEntry.trim();
+        if ("combine".equals(wrapperType)) {
+            int eq = entry.indexOf('=');
+            if (eq >= 0) {
+                entry = entry.substring(eq + 1).trim();
+            }
+        } else if ("union".equals(wrapperType)) {
+            entry = entry.replaceFirst(":(?:ro|nc)(?:,(?:ro|nc))*$", "");
+        }
+        if (entry.length() >= 2 && ((entry.startsWith("\"") && entry.endsWith("\""))
+                || (entry.startsWith("'") && entry.endsWith("'")))) {
+            entry = entry.substring(1, entry.length() - 1).trim();
+        }
+        return entry;
+    }
+
+    private boolean targetResolvesToAppDataDir(
+            @NonNull JSONObject config,
+            @NonNull String target,
+            @Nullable String extraPath,
+            int depth) {
+        if (target.isEmpty()) {
+            return false;
+        }
+        int colon = target.indexOf(':');
+        if (colon < 0 || target.startsWith("/")) {
+            String pathTarget = (colon > 0 && target.startsWith("/")) ? target.substring(0, colon) : target;
+            if (isPathInsideAppDataDir(context, target) || isPathInsideAppDataDir(context, pathTarget)) {
+                return true;
+            }
+            if (extraPath != null && !extraPath.isEmpty()) {
+                String combined = new File(pathTarget, extraPath).getPath();
+                if (isPathInsideAppDataDir(context, combined)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        String nextRemote = target.substring(0, colon);
+        String targetPath = target.substring(colon + 1);
+        String combinedSubPath;
+        if (extraPath == null || extraPath.isEmpty()) {
+            combinedSubPath = targetPath;
+        } else if (targetPath.isEmpty()) {
+            combinedSubPath = extraPath;
+        } else {
+            combinedSubPath = targetPath.endsWith("/") ? targetPath + extraPath : targetPath + "/" + extraPath;
+        }
+        return remoteResolvesToAppDataDir(config, nextRemote, combinedSubPath, depth + 1);
     }
 
     private boolean isRemoteTargetingAppDataDir(@NonNull RemoteItem remoteItem, @Nullable String remotePath) {
@@ -252,14 +304,13 @@ public class Rclone {
                     return true;
                 }
                 boolean plainLocal = remoteItem.isRemoteType(RemoteItem.LOCAL)
-                        && !remoteItem.isAlias() && !remoteItem.isCrypt() && !remoteItem.isCache();
+                        && !remoteItem.isAlias() && !remoteItem.isCrypt() && !remoteItem.isCache()
+                        && !remoteItem.isPathAlias();
                 if (plainLocal) {
                     String prefix = getLocalRemotePathPrefix(remoteItem, context);
-                    if (!isPathInsideAppDataDir(context, prefix)) {
-                        String combined = new File(prefix, normalizedPath).getPath();
-                        if (isPathInsideAppDataDir(context, combined)) {
-                            return true;
-                        }
+                    String combined = new File(prefix, normalizedPath).getPath();
+                    if (isPathInsideAppDataDir(context, combined)) {
+                        return true;
                     }
                 }
             }
@@ -927,7 +978,7 @@ public class Rclone {
                     continue;
                 }
                 RemoteItem newRemote = new RemoteItem(key, type);
-                if (type.equals("crypt") || type.equals("alias") || type.equals("cache")) {
+                if (isWrapperRemoteType(type)) {
                     newRemote = getRemoteType(remotesJSON, newRemote, key, 8, false);
                     if (newRemote == null) {
                         showToastOnMainThread(context.getResources().getString(R.string.error_retrieving_remote, key));
@@ -1033,10 +1084,19 @@ public class Rclone {
             return true;
         }
         // Resolve the transport while retaining the wrapper's existing display and provider type.
-        if (remote.isRemoteType(RemoteItem.WEBDAV) && (remote.isAlias() || remote.isCrypt() || remote.isCache())) {
-            JSONObject config = getCachedRemotesConfig();
-            RemoteItem resolved = config == null ? null
-                    : getRemoteType(config, new RemoteItem(remote.getName(), "webdav"), remote.getName(), 8, true);
+        String remoteName = remote.getName();
+        if (remoteName == null || remoteName.isEmpty()) {
+            return false;
+        }
+        JSONObject config = getCachedRemotesConfig();
+        if (config == null) {
+            return false;
+        }
+        JSONObject entry = config.optJSONObject(remoteName);
+        boolean shouldInspect = (entry != null && isWrapperRemoteType(remoteType(entry)))
+                || (remote.isRemoteType(RemoteItem.WEBDAV) && (remote.isAlias() || remote.isCrypt() || remote.isCache()));
+        if (shouldInspect) {
+            RemoteItem resolved = getRemoteType(config, new RemoteItem(remoteName, "webdav"), remoteName, 8, true);
             return resolved != null && resolved.isRemoteType(RemoteItem.SAFW);
         }
         return false;
@@ -1061,7 +1121,6 @@ public class Rclone {
                     return null;
                 }
 
-                boolean recurse = true;
                 switch (type) {
                     case "crypt":
                         remoteItem.setIsCrypt(true);
@@ -1073,12 +1132,12 @@ public class Rclone {
                         remoteItem.setIsCache(true);
                         break;
                     default:
-                        recurse = false;
+                        break;
                 }
 
-                if (recurse && maxDepth > 0) {
-                    String remote = remoteJSON.optString("remote");
-                    if (remote.trim().isEmpty() || (!remote.contains(":") && !remote.startsWith("/"))) {
+                if (isSingleTargetWrapperType(type) && maxDepth > 0) {
+                    String remote = remoteJSON.optString("remote").trim();
+                    if (remote.isEmpty() || (!remote.contains(":") && !remote.startsWith("/"))) {
                         return null;
                     }
 
@@ -1089,9 +1148,61 @@ public class Rclone {
                     } else {
                         int index = remote.indexOf(":");
                         remote = remote.substring(0, index);
-                        return getRemoteType(remotesJSON, remoteItem, remote, maxDepth - 1, detectSafDav);
+                        RemoteItem resolved = getRemoteType(remotesJSON, remoteItem, remote, maxDepth - 1, detectSafDav);
+                        if (resolved != null && (resolved.isRemoteType(RemoteItem.LOCAL) || resolved.isPathAlias())) {
+                            resolved.setType("local");
+                            resolved.setIsPathAlias(true);
+                        }
+                        return resolved;
                     }
                 }
+
+                if (isMultiUpstreamWrapperType(type) && maxDepth > 0) {
+                    String upstreams = remoteJSON.optString("upstreams").trim();
+                    boolean hasLocal = false;
+                    if (!upstreams.isEmpty()) {
+                        for (String rawEntry : upstreams.split("\\s+")) {
+                            String entry = normalizeUpstreamEntry(type, rawEntry);
+                            if (entry.isEmpty()) {
+                                continue;
+                            }
+                            if (entry.startsWith("/") || !entry.contains(":")) {
+                                hasLocal = true;
+                                if (!detectSafDav) {
+                                    remoteItem.setType("local");
+                                    remoteItem.setIsPathAlias(true);
+                                    return remoteItem;
+                                }
+                                continue;
+                            }
+                            String upstreamName = entry.substring(0, entry.indexOf(':'));
+                            RemoteItem probe = new RemoteItem(remoteItem.getName(), type);
+                            RemoteItem resolved = getRemoteType(remotesJSON, probe, upstreamName, maxDepth - 1, detectSafDav);
+                            if (resolved != null) {
+                                if (detectSafDav && resolved.isRemoteType(RemoteItem.SAFW)) {
+                                    remoteItem.setType(SafConstants.SAF_REMOTE_NAME);
+                                    return remoteItem;
+                                }
+                                if (resolved.isRemoteType(RemoteItem.LOCAL) || resolved.isPathAlias()) {
+                                    hasLocal = true;
+                                    if (!detectSafDav) {
+                                        remoteItem.setType("local");
+                                        remoteItem.setIsPathAlias(true);
+                                        return remoteItem;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (hasLocal) {
+                        remoteItem.setType("local");
+                        remoteItem.setIsPathAlias(true);
+                        return remoteItem;
+                    }
+                    remoteItem.setType(type);
+                    return remoteItem;
+                }
+
                 remoteItem.setType(type);
                 return remoteItem;
             } catch (JSONException e) {
@@ -1473,7 +1584,8 @@ public class Rclone {
     private Process syncLocalRemote(RemoteItem remoteItem, String localPath, String remotePath, int syncDirection, boolean useMD5Sum, ArrayList<FilterEntry> filters, boolean deleteExcluded, String transfersOverride) {
         if (remoteItem == null
                 || !Importer.isSafeRemoteName(remoteItem.getName())
-                || !Importer.isSafeLocalPath(localPath, getCanonicalInternalDataDir())) {
+                || !Importer.isSafeLocalPath(localPath, getCanonicalInternalDataDir())
+                || isRemoteTargetingAppDataDir(remoteItem, remotePath)) {
             FLog.e(TAG, "syncLocalRemote: rejected unsafe task remote or local path");
             return null;
         }
@@ -1863,11 +1975,17 @@ public class Rclone {
             String[] env = ensureSafDavAndGetEnvForName(remote, Collections.emptyList());
             process = getRuntimeProcess(command, env);
             readProcessOutput(process, false);
+            return process.exitValue() == 0;
         } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            if (process != null) {
+                process.destroy();
+            }
             FLog.e(TAG, "emptyTrashCan: error running rclone", e);
+            return false;
         }
-
-        return process != null && process.exitValue() == 0;
     }
 
     public static class LinkResult {
@@ -2406,6 +2524,10 @@ public class Rclone {
                 }
                 outputStreamWriter.flush();
             }
+            if (!isValidConfig(tmpFile.getAbsolutePath())) {
+                tmpFile.delete();
+                return false;
+            }
             if (!tmpFile.renameTo(file)) {
                 tmpFile.delete();
                 return false;
@@ -2736,45 +2858,34 @@ public class Rclone {
     public void exportConfigFile(Uri uri) throws IOException {
         File configFile = new File(rcloneConf);
         Uri config = Uri.fromFile(configFile);
-        InputStream inputStream = context.getContentResolver().openInputStream(config);
-        OutputStream outputStream = context.getContentResolver().openOutputStream(uri);
+        try (InputStream inputStream = context.getContentResolver().openInputStream(config);
+             OutputStream outputStream = context.getContentResolver().openOutputStream(uri)) {
+            if (inputStream == null || outputStream == null) {
+                return;
+            }
+            char[] buffer = new char[4096];
+            StringBuilder out = new StringBuilder();
+            Reader in = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
+            for (int numRead; (numRead = in.read(buffer, 0, buffer.length)) > 0; ) {
+                out.append(buffer, 0, numRead);
+            }
 
-        if (inputStream == null || outputStream == null) {
-            return;
-        }
-        char[] buffer = new char[4096];
-        StringBuilder out = new StringBuilder();
-        Reader in = new InputStreamReader(inputStream, StandardCharsets.UTF_8);
-        for (int numRead; (numRead = in.read(buffer, 0, buffer.length)) > 0; ) {
-            out.append(buffer, 0, numRead);
-        }
-
-        ZipOutputStream zos = new ZipOutputStream(outputStream);
-        try {
-            ZipEntry zipEntry = new ZipEntry("rcx.json");
-            zos.putNextEntry(zipEntry);
-            zos.write(Exporter.create(this.context).getBytes());
-            zos.closeEntry();
-            zipEntry = new ZipEntry("rcx.prefs");
-            zos.putNextEntry(zipEntry);
-            zos.write(SharedPreferencesBackup.export(context).getBytes());
-            zos.closeEntry();
-            zipEntry = new ZipEntry("rclone.conf");
-            zos.putNextEntry(zipEntry);
-            zos.write(out.toString().getBytes());
-            zos.closeEntry();
-        }
-        catch (IOException e) {
-            throw e;
-        }
-        catch (JSONException e) {
-            throw new IOException("Failed to export config", e);
-        }
-        finally {
-            zos.close();
-            inputStream.close();
-            outputStream.flush();
-            outputStream.close();
+            try (ZipOutputStream zos = new ZipOutputStream(outputStream)) {
+                ZipEntry zipEntry = new ZipEntry("rcx.json");
+                zos.putNextEntry(zipEntry);
+                zos.write(Exporter.create(this.context).getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+                zipEntry = new ZipEntry("rcx.prefs");
+                zos.putNextEntry(zipEntry);
+                zos.write(SharedPreferencesBackup.export(context).getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+                zipEntry = new ZipEntry("rclone.conf");
+                zos.putNextEntry(zipEntry);
+                zos.write(out.toString().getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            } catch (JSONException e) {
+                throw new IOException("Failed to export config", e);
+            }
         }
     }
 
