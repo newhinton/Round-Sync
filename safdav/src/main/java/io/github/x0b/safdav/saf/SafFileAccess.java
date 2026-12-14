@@ -84,7 +84,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (len < 0) {
             throw new IllegalArgumentException("Negative write length");
         }
-        try (OutputStream os = context.getContentResolver().openOutputStream(documentUri)) {
+        try (OutputStream os = openOutputStreamTruncating(documentUri)) {
             if (os == null) {
                 throw new FileAccessError();
             }
@@ -105,6 +105,14 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
     }
 
+    private OutputStream openOutputStreamTruncating(Uri documentUri) throws FileNotFoundException {
+        try {
+            return context.getContentResolver().openOutputStream(documentUri, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            return context.getContentResolver().openOutputStream(documentUri, "w");
+        }
+    }
+
     public SafFileItem createFile(Uri uri, String name, String mimeType) {
         DocumentFile parent = treeWalk(uri, true);
         if (parent == null) {
@@ -121,7 +129,15 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     @Override
     public SafFileItem createFile(Uri uri, String name, String mimeType, InputStream content, long len) {
         SafFileItem item = createFile(uri, name, mimeType);
-        writeFile(item.getFile().getUri(), content, len);
+        try {
+            writeFile(item.getFile().getUri(), content, len);
+        } catch (RuntimeException e) {
+            try {
+                item.getFile().delete();
+            } catch (Exception ignored) {
+            }
+            throw e;
+        }
         return item;
     }
 

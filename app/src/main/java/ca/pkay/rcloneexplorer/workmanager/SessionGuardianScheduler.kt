@@ -61,6 +61,6 @@ object SessionGuardianScheduler {
         val workInfos = WorkManager.getInstance(context)
             .getWorkInfosByTag(WORK_NAME)
             .get()
-        return workInfos.isNotEmpty()
+        return workInfos.any { !it.state.isFinished }
     }
 }

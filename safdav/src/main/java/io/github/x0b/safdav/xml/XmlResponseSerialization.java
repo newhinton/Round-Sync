@@ -8,6 +8,7 @@ import org.xmlpull.v1.XmlSerializer;
 
 import java.io.IOException;
 
+import io.github.x0b.safdav.BuildConfig;
 import io.github.x0b.safdav.saf.SafFileItem;
 import io.github.x0b.safdav.file.SafItem;
 
@@ -30,7 +31,9 @@ public class XmlResponseSerialization {
         StringBuilder b = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
         timings.addSplit("onBeforeWriteCollection");
         if(item.isCollection() && !baseUrl.endsWith("/")){
-            Log.w(TAG, "Base Url was: " + baseUrl +", appended '/'");
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Base Url was: " + baseUrl +", appended '/'");
+            }
             baseUrl += "/";
         }
         writeResponseElement(b, item, requestedDepth == 0 ? 0 : 1, baseUrl, true);

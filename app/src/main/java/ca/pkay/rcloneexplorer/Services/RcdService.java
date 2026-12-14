@@ -196,7 +196,11 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         FLog.d(TAG, "onStartCommand: service onStart()");
-        if (intent != null && ACTION_STOP_FOREGROUND.equals(intent.getAction())) {
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP_FOREGROUND.equals(intent.getAction())) {
             FLog.d(TAG, "Removing foreground service");
             shutdown();
             stopForeground(true);
@@ -207,7 +211,13 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
             }
             showNotification();
         }
-        return super.onStartCommand(intent, flags, startId);
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        FLog.w(TAG, "onTimeout(startId=%d, fgsType=%d): stopping foreground service", startId, fgsType);
+        requestStop();
     }
 
     private void showNotification() {
@@ -248,7 +258,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        FLog.v(TAG, "onTaskRemoved(%s)", rootIntent.toString());
+        FLog.v(TAG, "onTaskRemoved(%s)", String.valueOf(rootIntent));
         super.onTaskRemoved(rootIntent);
     }
 
@@ -310,13 +320,17 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     }
 
     private void shutdownIfPossible() {
-        if (null != rcloneRcd) {
-            if (!rcloneRcd.hasPendingJobs()) {
-                FLog.d(TAG, "No running jobs, killing service");
-                shutdown();
-                stopForeground(true);
-                stopSelf();
+        boolean shouldStop = false;
+        synchronized (onlineLock) {
+            if (null != rcloneRcd && !rcloneRcd.hasPendingJobs()) {
+                shouldStop = true;
             }
+        }
+        if (shouldStop) {
+            FLog.d(TAG, "No running jobs, killing service");
+            shutdown();
+            stopForeground(true);
+            stopSelf();
         }
     }
 
@@ -331,9 +345,14 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         if (locksToRelease != null) {
             locksToRelease.release();
         }
-        if (null != rcloneRcd) {
-            rcloneRcd.stopRcd();
+        RcloneRcd rcdToStop;
+        synchronized (onlineLock) {
+            rcdToStop = rcloneRcd;
             rcloneRcd = null;
+            available = false;
+        }
+        if (null != rcdToStop) {
+            rcdToStop.stopRcd();
         }
     }
 
@@ -359,9 +378,9 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
     public boolean waitOnline(long timeout) {
         long retries = timeout / 150;
+        boolean online = false;
         while (retries > 0) {
             synchronized (onlineLock) {
-                boolean online = false;
                 if (null == rcloneRcd) {
                     FLog.v(TAG, "rcd not yet online");
                 } else {
@@ -383,7 +402,7 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
                 retries--;
             }
         }
-        return available;
+        return online;
     }
 
     public RcloneRcd getLocalRcd() {

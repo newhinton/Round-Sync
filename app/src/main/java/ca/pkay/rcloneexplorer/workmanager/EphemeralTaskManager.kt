@@ -181,7 +181,7 @@ class EphemeralTaskManager(private var mContext: Context) {
                 val work = WorkManager.getInstance(appContext).getWorkInfoByIdLiveData(workId)
                 work.observeForever(object : Observer<WorkInfo?> {
                     override fun onChanged(info: WorkInfo?) {
-                        if (info?.state?.isFinished == true) {
+                        if (info == null || info.state.isFinished) {
                             work.removeObserver(this)
                             observedBatches.remove(workId)
                             manifest.delete()

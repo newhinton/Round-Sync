@@ -63,8 +63,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 }
                 throw e;
             }
-            //return sfa.readMeta(fileUri);
-            return readMeta(uri);
+            return readMetaByDocumentUri(fileUri, false);
         } catch (FileNotFoundException e) {
             throw new ItemNotFoundException(e);
         }
@@ -73,7 +72,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     @Override
     public void createDirectory(Uri uri) {
         try {
-            readMeta(uri);
+            readMeta(uri, false);
         } catch (ItemNotFoundException e) {
             try {
                 Uri created = DocumentsContract.createDocument(context.getContentResolver(), getParent(uri),
@@ -103,7 +102,50 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
 
     @Override
     public void copyItem(Uri srcUri, Uri dstUri) {
-        sfa.copyItem(srcUri, dstUri);
+        Uri srcDocUri = buildHierarchicalDocumentsUri(srcUri);
+        SafFastItem srcMeta = readMetaByDocumentUri(srcDocUri, false);
+        if (srcMeta.isCollection()) {
+            throw new FileAccessError();
+        }
+        try (InputStream srcStream = context.getContentResolver().openInputStream(srcDocUri)) {
+            if (srcStream == null) {
+                throw new FileAccessError();
+            }
+            String mimeType = srcMeta.getContentType() != null ? srcMeta.getContentType() : "application/octet-stream";
+            if (srcMeta.getLength() >= 0) {
+                createFile(dstUri, getDisplayName(dstUri), mimeType, srcStream, srcMeta.getLength());
+            } else {
+                Uri fileUri = DocumentsContract.createDocument(context.getContentResolver(), getParent(dstUri),
+                        mimeType, getDisplayName(dstUri));
+                if (fileUri == null) {
+                    throw new FileAccessError();
+                }
+                try (java.io.OutputStream out = openOutputStreamTruncating(fileUri)) {
+                    if (out == null) {
+                        throw new FileAccessError();
+                    }
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = srcStream.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    out.flush();
+                } catch (IOException | RuntimeException e) {
+                    try {
+                        DocumentsContract.deleteDocument(context.getContentResolver(), fileUri);
+                    } catch (Exception ignored) {
+                    }
+                    if (e instanceof RuntimeException) {
+                        throw (RuntimeException) e;
+                    }
+                    throw new FileAccessError(e);
+                }
+            }
+        } catch (FileNotFoundException e) {
+            throw new ItemNotFoundException(e);
+        } catch (IOException e) {
+            throw new FileAccessError(e);
+        }
     }
 
     @Override
@@ -133,6 +175,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 }
             } catch (FileNotFoundException e) {
                 throw new ItemNotFoundException(e);
+            } catch (UnsupportedOperationException | IllegalArgumentException e) {
+                throw new FileAccessError(e);
             }
         } else {
             sfa.moveItem(srcStubUri, targetStubUri);
@@ -149,6 +193,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             }
         } catch (FileNotFoundException e) {
             throw new ItemNotFoundException(e);
+        } catch (UnsupportedOperationException | IllegalArgumentException e) {
+            throw new FileAccessError(e);
         }
     }
 
@@ -214,8 +260,20 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
 
     @Override
     public SafFastItem readMeta(Uri uri) {
-        ContentResolver contentResolver = context.getContentResolver();
+        return readMeta(uri, true);
+    }
+
+    public SafFastItem readMeta(Uri uri, boolean includeChildren) {
         Uri docUri = buildHierarchicalDocumentsUri(uri);
+        return readMetaByDocumentUri(docUri, includeChildren);
+    }
+
+    private SafFastItem readMetaByDocumentUri(Uri docUri) {
+        return readMetaByDocumentUri(docUri, false);
+    }
+
+    private SafFastItem readMetaByDocumentUri(Uri docUri, boolean includeChildren) {
+        ContentResolver contentResolver = context.getContentResolver();
         try (Cursor cursor = contentResolver.query(docUri, new String[]{
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -230,19 +288,21 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 final String documentId = cursor.getString(0);
                 String mimeType = cursor.getString(2);
                 if (null == mimeType) {
-                    mimeType = fixMimeType(uri);
+                    mimeType = fixMimeType(docUri);
                 }
+                Uri resolvedUri = DocumentsContract.buildDocumentUriUsingTree(docUri, documentId);
                 boolean isDirectory = false;
                 List<SafFastItem> childItems = null;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
                     mimeType = "inode/directory";
                     isDirectory = true;
-                    Uri childUri = DocumentsContract.buildDocumentUriUsingTree(buildHierarchicalDocumentsUri(uri), documentId);
-                    childItems = list(childUri);
+                    if (includeChildren) {
+                        childItems = list(resolvedUri);
+                    }
                 }
                 long size = cursor.isNull(4) ? -1L : cursor.getLong(4);
                 return new SafFastItem(
-                        DocumentsContract.buildDocumentUriUsingTree(buildHierarchicalDocumentsUri(uri), documentId),
+                        resolvedUri,
                         cursor.getString(1),
                         mimeType,
                         cursor.getLong(3),
@@ -251,6 +311,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         childItems
                 );
             }
+        } catch (SafException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             throw new ItemNotFoundException(e);
         } catch (Exception e) {
@@ -262,12 +324,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         throw new ItemNotFoundException();
     }
 
-    private String fixMimeType(Uri uri) {
+    private String fixMimeType(Uri docUri) {
         // Ensure that seafile libraries are handled like a folder.
         // On the initial query, DocumentFile.isDirectory() returns false.
         String mimeType = "application/octet-stream";
-        if ("com.seafile.seadroid2".equals(uri.getAuthority())) {
-            DocumentFile file = DocumentFile.fromTreeUri(context, buildHierarchicalDocumentsUri(uri));
+        if ("com.seafile.seadroid2".equals(docUri.getAuthority())) {
+            DocumentFile file = DocumentFile.fromTreeUri(context, docUri);
             if (null != file && !file.isFile()) {
                 mimeType = DocumentsContract.Document.MIME_TYPE_DIR;
             }

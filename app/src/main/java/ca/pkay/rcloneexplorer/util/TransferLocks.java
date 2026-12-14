@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.util;
 
 import android.content.Context;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
@@ -15,6 +16,8 @@ import androidx.annotation.Nullable;
  * (P0 item 2).
  */
 public final class TransferLocks {
+
+    private static final long MAX_WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L;
 
     private final PowerManager.WakeLock wakeLock;
     private final WifiManager.WifiLock wifiLock;
@@ -31,6 +34,7 @@ public final class TransferLocks {
      * (the caller may still proceed; transfers will simply be subject to Doze throttling).
      */
     @Nullable
+    @SuppressWarnings("deprecation")
     public static TransferLocks acquire(Context context, String tag) {
         PowerManager.WakeLock wake = null;
         WifiManager.WifiLock wifi = null;
@@ -39,11 +43,14 @@ public final class TransferLocks {
             if (pm != null) {
                 wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CloudBridge:" + tag);
                 wake.setReferenceCounted(false);
-                wake.acquire();
+                wake.acquire(MAX_WAKELOCK_TIMEOUT_MS);
             }
             WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wm != null) {
-                wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "CloudBridge:" + tag);
+                int wifiMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifi = wm.createWifiLock(wifiMode, "CloudBridge:" + tag);
                 wifi.setReferenceCounted(false);
                 wifi.acquire();
             }
