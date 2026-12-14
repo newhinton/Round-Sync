@@ -16,13 +16,13 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="24dp"
             android:layout_marginTop="24dp"
-            android:background="@color/cardColor"
+            android:background="?attr/colorSecondaryContainer"
             android:elevation="4dp"
             android:gravity="center_horizontal"
             android:orientation="vertical"
             android:paddingBottom="24dp"
-            android:paddingEnd="48dp"
-            android:paddingStart="48dp"
+            android:paddingEnd="24dp"
+            android:paddingStart="24dp"
             android:paddingTop="24dp"
             app:layout_constraintBottom_toTopOf="@+id/linearLayout_checkbox"
             app:layout_constraintEnd_toStartOf="@+id/linearLayout_home"
@@ -36,13 +36,14 @@
                 android:layout_gravity="center_horizontal"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_pound"
-                app:tint="@color/iconTint" />
+                app:tint="?attr/colorOnSecondaryContainer" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="@string/sftp_root" />
+                android:text="@string/sftp_root"
+                android:textColor="?attr/colorOnSecondaryContainer" />
         </LinearLayout>
 
         <LinearLayout
@@ -52,12 +53,12 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="24dp"
             android:layout_marginTop="24dp"
-            android:background="@color/cardColor"
+            android:background="?attr/colorSecondaryContainer"
             android:elevation="4dp"
             android:orientation="vertical"
             android:paddingBottom="24dp"
-            android:paddingEnd="48dp"
-            android:paddingStart="48dp"
+            android:paddingEnd="24dp"
+            android:paddingStart="24dp"
             android:paddingTop="24dp"
             app:layout_constraintBottom_toTopOf="@+id/linearLayout_checkbox"
             app:layout_constraintEnd_toEndOf="parent"
@@ -71,23 +72,26 @@
                 android:layout_gravity="center_horizontal"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_home"
-                app:tint="@color/iconTint" />
+                app:tint="?attr/colorOnSecondaryContainer" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="@string/sftp_home"/>
+                android:text="@string/sftp_home"
+                android:textColor="?attr/colorOnSecondaryContainer" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/linearLayout_checkbox"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
             android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
             android:orientation="horizontal"
             app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/linearLayout_root">
 

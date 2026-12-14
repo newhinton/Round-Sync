@@ -27,14 +27,17 @@
 
         <TextView
             android:id="@+id/remoteName"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
             android:fontFamily="sans-serif"
+            android:maxLines="1"
             android:paddingStart="32dp"
             android:paddingEnd="0dp"
             android:textAppearance="?attr/textAppearanceListItem"
             android:textSize="16sp"
             app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/pin_icon"
             app:layout_constraintStart_toEndOf="@id/remoteIcon"
             app:layout_constraintTop_toTopOf="parent"
             tools:text="Google Drive" />
@@ -43,6 +46,7 @@
             android:id="@+id/pin_icon"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
             android:contentDescription="@string/pinned_content_description"
             android:paddingStart="16dp"
             android:paddingEnd="0dp"
@@ -50,7 +54,7 @@
             android:src="@drawable/ic_pin"
             android:visibility="invisible"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/remote_options"
+            app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             tools:visibility="visible" />
     </androidx.constraintlayout.widget.ConstraintLayout>
