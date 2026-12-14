@@ -1014,7 +1014,7 @@ public class Rclone {
                 return cachedRemotesConfig;
             }
         }
-        String[] command = createCommand("config", "dump");
+        String[] command = createCommand("--ask-password=false", "config", "dump");
         Process process = null;
         try {
             process = getRuntimeProcess(command);
@@ -1272,7 +1272,7 @@ public class Rclone {
 
     @Nullable
     public HashMap<String, String> getConfig(String name) {
-        String[] command = createCommand("config", "dump");
+        String[] command = createCommand("--ask-password=false", "config", "dump");
         Process process = null;
         JSONObject configs = new JSONObject();
 
@@ -2300,7 +2300,7 @@ public class Rclone {
     }
 
     public String configDump() {
-        String[] command = createCommand("config", "dump");
+        String[] command = createCommand("--ask-password=false", "config", "dump");
         Process process = null;
 
         try {

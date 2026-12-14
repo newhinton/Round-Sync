@@ -1,0 +1,1 @@
+Fixed a freeze when importing a password-protected rclone configuration or reopening CloudBridge while it was locked. Improved checks on imports and shared files, fixed file moves and partial reads through Android storage providers, and improved accessibility and tablet layouts.

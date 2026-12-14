@@ -162,7 +162,8 @@ public class MainActivity extends AppCompatActivity
         String currentVersionName = BuildConfig.VERSION_NAME;
         boolean isVersionUpgrade = lastVersionCode < currentVersionCode || !lastVersionName.equals(currentVersionName);
 
-        if (rclone.isConfigEncrypted()) {
+        boolean configEncrypted = rclone.isConfigEncrypted();
+        if (configEncrypted) {
             if (isVersionUpgrade) {
                 SharedPreferences.Editor editor = sharedPreferences.edit();
                 editor.putInt(getString(R.string.pref_key_version_code), currentVersionCode);
@@ -215,11 +216,12 @@ public class MainActivity extends AppCompatActivity
             }
         }
 
-        if (savedInstanceState == null && !rclone.isConfigEncrypted()) {
-            handleIntentAction(intent);
+        if (!configEncrypted) {
+            if (savedInstanceState == null) {
+                handleIntentAction(intent);
+            }
+            pinRemotesToDrawer();
         }
-
-        pinRemotesToDrawer();
         updatePermissionFragmentVisibility();
         TriggerService triggerService = new TriggerService(context);
         triggerService.queueTrigger();
@@ -607,13 +609,18 @@ public class MainActivity extends AppCompatActivity
         }
     }
 
-    private void pinRemotesToDrawer() {
+    private void clearPinnedRemotes() {
         // Pinned entries live in a top-level menu group: NavigationView does not
         // render submenu children, so they must not be nested under the header item.
         Menu menu = navigationView.getMenu();
         menu.removeGroup(R.id.nav_pinned);
         drawerPinnedRemoteIds.clear();
+        menu.findItem(R.id.drawer_pinned_header).setVisible(false);
+    }
 
+    private void pinRemotesToDrawer() {
+        clearPinnedRemotes();
+        Menu menu = navigationView.getMenu();
         List<RemoteItem> remoteItems = rclone.getRemotes();
         Collections.sort(remoteItems);
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
@@ -952,10 +959,6 @@ public class MainActivity extends AppCompatActivity
             }
 
             SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
-            if(sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)){
-                RemoteConfigHelper.enableSaf(context);
-            }
-
             if (!preferencesRestoredFromZip) {
                 SharedPreferences.Editor editor = sharedPreferences.edit();
                 editor.remove(getString(R.string.shared_preferences_pinned_remotes));
@@ -966,15 +969,24 @@ public class MainActivity extends AppCompatActivity
             }
 
             if (rclone.isConfigEncrypted()) {
-                pinRemotesToDrawer(); // this will clear any previous pinned remotes
+                clearPinnedRemotes();
                 askForConfigPassword();
             } else {
-                AppShortcutsHelper.removeAllAppShortcuts(context);
-                AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
-                pinRemotesToDrawer();
-                startRemotesFragment();
+                finishConfigImport();
             }
         }
+    }
+
+    // SAF setup and remote lookups both require an unlocked configuration.
+    private void finishConfigImport() {
+        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
+        if (preferences.getBoolean(getString(R.string.pref_key_enable_saf), false)) {
+            RemoteConfigHelper.enableSaf(context);
+        }
+        AppShortcutsHelper.removeAllAppShortcuts(context);
+        AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
+        pinRemotesToDrawer();
+        startRemotesFragment();
     }
 
     private class RefreshLocalAliases extends AsyncTask<Void, Void, Boolean> {
@@ -1199,10 +1211,7 @@ public class MainActivity extends AppCompatActivity
                 askForConfigPassword();
             } else {
                 findViewById(R.id.locked_config).setVisibility(View.GONE);
-                AppShortcutsHelper.removeAllAppShortcuts(context);
-                AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
-                pinRemotesToDrawer();
-                startRemotesFragment();
+                finishConfigImport();
                 requestPermissions();
             }
         }
