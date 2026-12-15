@@ -28,7 +28,6 @@ public class PasswordGeneratorDialog extends DialogFragment {
     private final int MIN_PASSWORD_LENGTH = 4;
     private final int DEFAULT_PASSWORD_LENGTH = 16;
     private final int MAX_PASSWORD_LENGTH = 128;
-    private final String SAVED_GENERATED_PASSWORD = "ca.pkay.rcexplorer.PasswordGeneratorDialog.GENERATED_PASSWORD";
     private final String SAVED_PASSWORD_LENGTH = "ca.pkay.rcexplorer.PasswordGeneratorDialog.PASSWORD_LENGTH";
     private final String SAVED_CHECKBOX_LOWERCASE = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_LOWERCASE";
     private final String SAVED_CHECKBOX_UPPERCASE = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_UPPERCASE";
@@ -116,8 +115,7 @@ public class PasswordGeneratorDialog extends DialogFragment {
             checkBoxNumbers.setChecked(savedInstanceState.getBoolean(SAVED_CHECKBOX_NUMBERS));
             checkBoxSpecialChars.setChecked(savedInstanceState.getBoolean(SAVED_CHECKBOX_SPECIAL_CHARS));
             seekBar.setProgress(savedInstanceState.getInt(SAVED_PASSWORD_LENGTH));
-            passwordDisplay.setText(savedInstanceState.getString(SAVED_GENERATED_PASSWORD));
-            generatedPassword = savedInstanceState.getString(SAVED_GENERATED_PASSWORD);
+            generatePassword();
         } else {
             generatePassword();
         }
@@ -135,7 +133,6 @@ public class PasswordGeneratorDialog extends DialogFragment {
     @Override
     public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putString(SAVED_GENERATED_PASSWORD, generatedPassword);
         outState.putBoolean(SAVED_CHECKBOX_LOWERCASE, checkBoxLowerCase.isChecked());
         outState.putBoolean(SAVED_CHECKBOX_UPPERCASE, checkBoxUpperCase.isChecked());
         outState.putBoolean(SAVED_CHECKBOX_NUMBERS, checkBoxNumbers.isChecked());

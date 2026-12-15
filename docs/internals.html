@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>How CloudBridge works — technical documentation</title>
+  <meta name="description" content="Technical documentation for CloudBridge: architecture, embedded pure-Go rclone binary, flavors, release signing, CI/CD, and Google Play pipeline.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="site">
+  <div class="inner">
+    <a class="brand" href="index.html">CloudBridge</a>
+    <p>A cloud file manager for Android, powered by rclone.</p>
+    <nav class="site" aria-label="Primary">
+      <a href="index.html">Home</a>
+      <a href="internals.html" aria-current="page">How it works</a>
+      <a href="privacy.html">Privacy policy</a>
+      <a href="https://github.com/thies2005/CloudBridge">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <h1>How CloudBridge works — the full technical tour</h1>
+  <p>
+    This page documents the complete CloudBridge system: the app architecture, how
+    rclone is embedded, the build pipeline, automatic releases, the update
+    mechanism, and the Google Play publishing flow. It is meant for contributors
+    and for anyone who wants to understand what is running on their device.
+  </p>
+
+  <h2 id="architecture">1. Project architecture</h2>
+  <p>The repository contains three Gradle modules:</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th scope="col">Module</th><th scope="col">Language</th><th scope="col">Purpose</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>app</code></td>
+          <td>Java + Kotlin</td>
+          <td>The Android application: UI, services, background tasks. Older code lives in the <code>ca.pkay.rcloneexplorer</code> namespace (inherited from rcloneExplorer), newer code in <code>de.schuelken.cloudbridge</code>.</td>
+        </tr>
+        <tr>
+          <td><code>rclone</code></td>
+          <td>Go</td>
+          <td>Cross-compiles <a href="https://rclone.org">rclone</a> as a pure-Go (<code>CGO_ENABLED=0</code>) standalone ELF binary packaged as <code>librclone.so</code> for every Android ABI and executed directly as a subprocess (not loaded via JNI).</td>
+        </tr>
+        <tr>
+          <td><code>safdav</code></td>
+          <td>Java</td>
+          <td>Bridges Android's Storage Access Framework (SAF) to WebDAV, so rclone can read and write SD cards, USB sticks and other SAF-provided storage.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="rclone-integration">2. How rclone is embedded</h2>
+  <p>
+    rclone is a Go program. The <code>rclone</code> module cross-compiles it as a
+    pure-Go (<code>CGO_ENABLED=0</code>) standalone ELF executable named
+    <code>librclone.so</code> and places it under <code>app/lib/&lt;abi&gt;/</code>
+    so Android packages and extracts it into the app's executable native library
+    directory (<code>nativeLibraryDir</code>). CloudBridge spawns
+    <code>librclone.so</code> directly as a child process (not via JNI) to run
+    rclone commands, stream media, or serve remotes.
+  </p>
+  <ul>
+    <li>The exact rclone source is tracked as a Git submodule at <code>rclone/src</code> and pinned in <code>gradle.properties</code> (<code>de.schuelken.cloudbridge.rCloneRepoUrl</code> and <code>rCloneRef</code>). Non-recursive clones fall back to fetching that commit into <code>rclone/cache/rclone-src</code>.</li>
+    <li>CloudBridge uses a project fork (<code>github.com/thies2005/rclone</code>) that adds an Internxt auto-token-renewal fix and other Android-specific patches.</li>
+    <li>Upgrading rclone means updating and staging the <code>rclone/src</code> submodule pointer together with <code>rCloneRef</code> and rebuilding — the whole point of this setup is upgradeability.</li>
+    <li>Your rclone configuration (remotes, OAuth tokens, crypt passwords) is a normal rclone config file in the app's private storage. You can export or import it from within the app.</li>
+  </ul>
+
+  <h2 id="build-system">3. Build system</h2>
+  <p>Prerequisites: JDK 21 (Java 17 bytecode target), Go 1.26+ (minimum pinned in <code>gradle.properties</code>), Android SDK with the NDK version pinned in <code>gradle.properties</code>.</p>
+  <pre><code>./gradlew assembleOssDebug                      # debug APK
+./gradlew assembleOssRelease                    # signed OSS release APKs
+./gradlew bundlePlayRelease -PnoAbiSplits       # signed Play Store AAB</code></pre>
+  <ul>
+    <li><strong>Flavors:</strong> the <code>edition</code> dimension defines <code>oss</code> (GitHub/F-Droid releases), <code>play</code> (Google Play builds with <code>PLAY_DISTRIBUTION = true</code> and <code>REQUEST_INSTALL_PACKAGES</code> removed), and <code>rs</code> (kept for Round-Sync compatibility).</li>
+    <li><strong>ABI splits:</strong> release builds produce one APK per ABI (arm64-v8a, armeabi-v7a, x86, x86_64) plus a universal APK. APK splitting must be disabled for AAB builds — that is what the <code>-PnoAbiSplits</code> switch does. For single-ABI local builds, pass <code>-PtargetAbi=arm64-v8a</code>.</li>
+    <li><strong>Fail-closed release signing:</strong> local release builds read <code>keystore.properties</code> (git-ignored); CI reads <code>CB_STORE_FILE</code>, <code>CB_STORE_PASSWORD</code>, <code>CB_KEY_ALIAS</code>, and <code>CB_KEY_PASSWORD</code> environment variables. Release builds fail closed if neither is configured, unless you explicitly pass <code>-PunsignedRelease=true</code> (used by F-Droid reproducible builds) or <code>-PallowDebugReleaseSigning=true</code> (local debug-key signing; disallowed in CI).</li>
+    <li><strong>First build</strong> downloads Go modules and cross-compiles rclone from <code>rclone/src</code> (or fetches it into <code>rclone/cache/rclone-src</code> on non-recursive clones) for all four ABIs — expect roughly 20–30 minutes. Later builds are incremental.</li>
+    <li><strong>Debug builds</strong> append <code>.debug</code> to the application id, so debug and release can be installed side by side.</li>
+  </ul>
+
+  <h2 id="versioning">4. Version numbers</h2>
+  <ul>
+    <li><code>versionName</code> follows <em>major.minor.patch</em> (currently <code>1.1.4</code>) and is set in <code>app/build.gradle</code>.</li>
+    <li><code>versionCode</code> <strong>must end in 0</strong>. The last digit is reserved for ABI offsets added to split APKs (<code>armeabi-v7a</code> +6, <code>arm64-v8a</code> +7, <code>x86</code> +8, <code>x86_64</code> +9; universal and Play AAB use +0), so every artifact of one build gets a unique, increasing code.</li>
+    <li>CI computes the base code deterministically from Git history: <code>commitCount × 20</code> for rolling development builds (<code>&lt;base&gt;-beta.&lt;shortsha&gt;</code>) and <code>commitCount × 20 + 10</code> for tagged stable releases (<code>v&lt;base&gt;</code>). Because the commit count only grows, every build is a valid upgrade of the previous one — on GitHub and on Google Play alike.</li>
+  </ul>
+
+  <h2 id="ci-cd">5. CI/CD — how a push becomes a release</h2>
+  <p>The workflow <code>.github/workflows/android.yml</code> runs on pushes to <code>master</code> and on stable version tags (<code>vX.Y.Z</code>):</p>
+  <ol>
+    <li>Check out the full history (needed for the commit-count version code).</li>
+    <li>Install the pinned JDK, Go and NDK versions from <code>gradle.properties</code>, then run unit tests and lint.</li>
+    <li>Decode the release keystore from the encrypted repository secret <code>CB_KEYSTORE_BASE64</code> into a temporary file outside the repository under <code>$RUNNER_TEMP</code> (removed in an <code>always()</code> cleanup step). Passwords arrive as masked secrets; the keystore is never committed.</li>
+    <li>Build all signed OSS release APKs (<code>assembleOssRelease</code>) and the signed Play AAB (<code>bundlePlayRelease -PnoAbiSplits</code>), then verify signatures and SHA-256 checksums.</li>
+    <li>Pushes to <code>master</code> update the rolling <code>development</code> pre-release tag (currently <code>1.1.4-beta.&lt;shortsha&gt;</code>) and remove superseded assets. Pushing a stable tag such as <code>v1.1.4</code> publishes an immutable GitHub release with the five OSS APKs, the Play <code>.aab</code>, and <code>SHA256SUMS</code>.</li>
+  </ol>
+  <p>
+    Other workflows: <code>lint.yml</code> runs unit tests and lint on pull requests,
+    <code>dependencies.yml</code> rebuilds when <code>build.gradle</code> changes, and
+    <code>translations.yml</code> checks translated resources for profanity.
+  </p>
+
+  <h2 id="updater">6. The update checker</h2>
+  <p>
+    If enabled, a WorkManager job runs about every 14 days and asks the GitHub API
+    whether a newer release tag exists. When it finds one, it shows a
+    <strong>notification only</strong>: "A new version might be available." Tapping it
+    opens the release page in your browser, where you can read the changelog and
+    download the APK yourself. There is also an "Ignore Update" action for this version.
+  </p>
+  <div class="note">
+    CloudBridge deliberately does <strong>not</strong> download or install APKs on its
+    own. In-app self-updating is forbidden by Google Play policy, and manual
+    installation keeps you in control of what runs on your device. Google Play
+    (<code>play</code>) builds remove <code>REQUEST_INSTALL_PACKAGES</code> entirely;
+    <code>oss</code> builds retain it solely so you can open local <code>.apk</code>
+    files directly from the file manager, never for self-updating.
+  </div>
+  <p>
+    On installations that came from an app store (Play Store, F-Droid and similar),
+    the update check disables itself automatically — the store keeps you up to date.
+  </p>
+
+  <h2 id="storage-access-framework">7. Storage Access Framework (SAF)</h2>
+  <p>
+    Android does not let normal apps write to SD cards or USB sticks directly.
+    CloudBridge solves this with the <code>safdav</code> module: it exposes any
+    SAF document tree (as granted by you via the system picker) through a local
+    WebDAV server, and rclone can then use that WebDAV endpoint like any other
+    remote. This is how sync tasks can include external storage.
+  </p>
+
+  <h2 id="play-store">8. Google Play pipeline</h2>
+  <p>Releasing on Play works alongside GitHub releases, not instead of them:</p>
+  <ol>
+    <li><strong>Artifact:</strong> upload the <code>play</code> flavor <em>Android App Bundle</em> (<code>.aab</code>) built via <code>bundlePlayRelease -PnoAbiSplits</code> from the selected verified stable GitHub release.</li>
+    <li><strong>Signing:</strong> Play's <em>app signing key</em> must match the existing GitHub APK certificate for compatible updates across stores. The <em>upload key</em> authenticates AAB uploads and may be different. Confirm the app signing certificate in Play Console; do not assume matching upload certificates establish compatibility.</li>
+    <li><strong>Upload:</strong> the AAB from the GitHub release is uploaded in Play Console to a testing track first (internal testing reviews in minutes), then promoted to production.</li>
+    <li><strong>versionCode:</strong> development uses <code>commitCount × 20</code>; stable uses <code>commitCount × 20 + 10</code>. ABI APKs add 6–9, while Play and universal use the base code. Switching from an ABI APK may require the next release to avoid a downgrade.</li>
+    <li><strong>Policies that matter for CloudBridge:</strong> the <code>MANAGE_EXTERNAL_STORAGE</code> permission requires a declaration form (allowed for file managers, since broad file access is the core feature), the Data safety form can state that no data is collected (see the <a href="privacy.html">privacy policy</a>), <code>REQUEST_INSTALL_PACKAGES</code> is stripped from the <code>play</code> flavor, and in-app self-updating is not allowed — which is why the update checker is notification-only.</li>
+  </ol>
+  <p>See the <a href="https://github.com/thies2005/CloudBridge/blob/master/docs/PUBLISHING.md">publishing guide</a> for Play uploads, F-Droid's developer-signed rebuild process and Obtainium configuration. Official F-Droid inclusion is still in preparation.</p>
+
+  <h2 id="local-development">9. Local development</h2>
+  <pre><code>git clone --recurse-submodules https://github.com/thies2005/CloudBridge
+cd CloudBridge
+./gradlew assembleOssDebug
+# APK: app/build/outputs/apk/oss/debug/</code></pre>
+  <ul>
+    <li><code>local.properties</code> must point to your Android SDK (<code>sdk.dir</code>).</li>
+    <li>Useful checks before opening a PR: <code>./gradlew testOssDebugUnitTest testPlayDebugUnitTest :safdav:testDebugUnitTest lint -x :rclone:buildAll</code>.</li>
+    <li>Windows builds need the rclone module's NDK handling (see <code>WINDOWS_BUILD_GUIDE.md</code>).</li>
+  </ul>
+
+  <h2 id="troubleshooting">10. Troubleshooting</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th scope="col">Symptom</th><th scope="col">Cause / fix</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>First build takes ~30 minutes</td><td>Go modules are being downloaded and rclone is cross-compiled for four ABIs. Normal; subsequent builds are incremental.</td></tr>
+        <tr><td><code>AAB build fails: Multiple shrunk-resources files</code></td><td>APK splits were enabled during a bundle build. Use <code>bundlePlayRelease -PnoAbiSplits</code>.</td></tr>
+        <tr><td>NDK / Go version mismatch</td><td>Both are pinned in <code>gradle.properties</code> (<code>ndkVersion</code>, <code>goVersion</code>) — install exactly those.</td></tr>
+        <tr><td>Rclone behaves differently than upstream</td><td>The project uses its own fork with Android-specific fixes (for example Internxt token renewal). Compare against <code>rCloneRepoUrl</code>/<code>rCloneRef</code> in <code>gradle.properties</code>.</td></tr>
+        <tr><td>Release build fails with missing keystore error</td><td>Release signing fails closed when neither <code>keystore.properties</code> nor <code>CB_STORE_FILE</code> is configured. Configure signing or pass <code>-PunsignedRelease=true</code> / <code>-PallowDebugReleaseSigning=true</code> locally — see section 3.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="inner">
+    CloudBridge is released under the <a href="https://github.com/thies2005/CloudBridge/blob/master/LICENSE">GPLv3 license</a>.
+  </div>
+</footer>
+</body>
+</html>

@@ -3,17 +3,14 @@ package ca.pkay.rcloneexplorer.notifications
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.preference.PreferenceManager
 import androidx.work.WorkManager
-import ca.pkay.rcloneexplorer.BroadcastReceivers.SyncRestartAction
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
-import ca.pkay.rcloneexplorer.workmanager.SyncWorker
-import ca.pkay.rcloneexplorer.workmanager.SyncWorker.Companion.EXTRA_TASK_ID
 import java.util.UUID
 
 class SyncServiceNotifications(var mContext: Context) {
@@ -54,31 +51,30 @@ class SyncServiceNotifications(var mContext: Context) {
         title: String,
         content: String,
         notificationId: Int,
-        taskid: Long
+        retryAction: PendingIntent?
     ) {
         if(!useReports()){
-            showFailedNotification(content, notificationId, taskid)
+            showFailedNotification(content, notificationId, retryAction)
             return
         }
-        if(mReportManager.getFailures()<=1) {
-            showFailedNotification(content, notificationId, taskid)
-            mReportManager.lastFailedNotification(notificationId)
-            mReportManager.addToFailureReport(title, content)
-        } else {
-            mReportManager.cancelLastFailedNotification()
-            mReportManager.showFailReport(title, content)
+        synchronized(ReportNotifications.lock) {
+            if (mReportManager.getFailures() == 0) {
+                mReportManager.addToFailureReport(title, content)
+                mReportManager.lastFailedNotification(notificationId)
+                showFailedNotification(content, notificationId, retryAction, mReportManager.deleteIntent(false))
+            } else {
+                mReportManager.cancelLastFailedNotification()
+                mReportManager.showFailReport(title, content)
+            }
         }
     }
 
     fun showFailedNotification(
         content: String,
         notificationId: Int,
-        taskid: Long
+        retryAction: PendingIntent?,
+        deleteIntent: PendingIntent? = null
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getBroadcast(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
             .setContentTitle(mContext.getString(R.string.operation_failed))
@@ -88,42 +84,41 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
-                R.drawable.ic_refresh,
-                mContext.getString(R.string.retry_failed_sync),
-                retryPendingIntent
-            )
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setDeleteIntent(deleteIntent)
+        if (retryAction != null) {
+            builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
     fun showCancelledNotificationOrReport(
         content: String,
         notificationId: Int,
-        taskid: Long) {
+        retryAction: PendingIntent?) {
 
         if(!useReports()){
-            showCancelledNotification(content, notificationId, taskid)
+            showCancelledNotification(content, notificationId, retryAction)
             return
         }
         var title = mContext.getString(R.string.operation_failed_cancelled)
-        if(mReportManager.getFailures()<=1) {
-            showCancelledNotification(content, notificationId, taskid)
-            mReportManager.lastFailedNotification(notificationId)
-            mReportManager.addToFailureReport(title, content)
-        } else {
-            mReportManager.cancelLastFailedNotification()
-            mReportManager.showFailReport(title, content)
+        synchronized(ReportNotifications.lock) {
+            if (mReportManager.getFailures() == 0) {
+                mReportManager.addToFailureReport(title, content)
+                mReportManager.lastFailedNotification(notificationId)
+                showCancelledNotification(content, notificationId, retryAction, mReportManager.deleteIntent(false))
+            } else {
+                mReportManager.cancelLastFailedNotification()
+                mReportManager.showFailReport(title, content)
+            }
         }
     }
 
     fun showCancelledNotification(
         content: String,
         notificationId: Int,
-        taskid: Long
+        retryAction: PendingIntent?,
+        deleteIntent: PendingIntent? = null
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
             .setContentTitle(mContext.getString(R.string.operation_failed_cancelled))
@@ -133,11 +128,11 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_FAILED_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
-                R.drawable.ic_refresh,
-                mContext.getString(R.string.retry_failed_sync),
-                retryPendingIntent
-            )
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setDeleteIntent(deleteIntent)
+        if (retryAction != null) {
+            builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 
@@ -152,16 +147,18 @@ class SyncServiceNotifications(var mContext: Context) {
             return
         }
 
-        if(mReportManager.getSucesses()<=1) {
-            showSuccessNotification(title, content, notificationId)
-            mReportManager.lastSuccededNotification(notificationId)
-            mReportManager.addToSuccessReport(title, content)
-        } else {
-            mReportManager.cancelLastSuccededNotification()
-            mReportManager.showSuccessReport(title, content)
+        synchronized(ReportNotifications.lock) {
+            if (mReportManager.getSucesses() == 0) {
+                mReportManager.addToSuccessReport(title, content)
+                mReportManager.lastSuccededNotification(notificationId)
+                showSuccessNotification(title, content, notificationId, mReportManager.deleteIntent(true))
+            } else {
+                mReportManager.cancelLastSuccededNotification()
+                mReportManager.showSuccessReport(title, content)
+            }
         }
     }
-    fun showSuccessNotification(title: String, content: String, notificationId: Int) {
+    fun showSuccessNotification(title: String, content: String, notificationId: Int, deleteIntent: PendingIntent? = null) {
         val builder = NotificationCompat.Builder(mContext, CHANNEL_SUCCESS_ID)
             .setSmallIcon(R.drawable.ic_twotone_cloud_done_24)
             .setContentTitle(mContext.getString(R.string.operation_success, title))
@@ -173,6 +170,8 @@ class SyncServiceNotifications(var mContext: Context) {
             )
             .setGroup(OPERATION_SUCCESS_GROUP)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setDeleteIntent(deleteIntent)
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 
@@ -210,7 +209,7 @@ class SyncServiceNotifications(var mContext: Context) {
             R.drawable.ic_twotone_rounded_cloud_sync_24,
             bigTextArray,
             percent,
-            SyncWorker::class.java,
+            MainActivity::class.java,
             null,
             CHANNEL_ID
         )

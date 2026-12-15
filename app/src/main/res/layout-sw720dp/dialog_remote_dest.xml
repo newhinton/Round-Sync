@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.coordinatorlayout.widget.CoordinatorLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:orientation="vertical"
     android:theme="@style/SecondaryCardStyle">
 
@@ -17,29 +17,26 @@
         layout="@layout/empty_directory_state" />
 
     <com.google.android.material.appbar.AppBarLayout
+        android:id="@+id/appBar"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/actionBarSize">
+        android:layout_height="wrap_content"
+        android:background="@android:color/transparent"
+        app:elevation="0dp">
 
-        <LinearLayout
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar"
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
-            <TextView
-                android:id="@+id/dialog_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:textSize="18sp"
-                android:textColor="@color/white"
-                android:layout_gravity="center_vertical" />
-        </LinearLayout>
+            android:layout_height="?attr/actionBarSize"
+            android:background="?attr/colorSurface"
+            app:titleTextColor="?attr/colorOnSurface"
+            app:navigationIconTint="?attr/colorOnSurface" />
     </com.google.android.material.appbar.AppBarLayout>
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/swipe_refresh_layout"
         android:layout_width="600dp"
         android:layout_height="match_parent"
-        android:layout_marginTop="@dimen/actionBarSize"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior"
         android:layout_gravity="center_horizontal"
         android:layout_above="@+id/bottom_bar">
 
@@ -59,9 +56,10 @@
                     android:id="@+id/previous_dir_icon"
                     android:layout_width="wrap_content"
                     android:layout_height="76dp"
-                    android:contentDescription="@string/file_icon"
-                    android:paddingLeft="16dp"
-                    android:paddingRight="16dp"
+                    android:importantForAccessibility="no"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    app:tint="?attr/colorOnSurface"
                     android:src="@drawable/ic_arrow_back" />
 
                 <LinearLayout
@@ -96,7 +94,7 @@
                 android:layout_height="wrap_content"
                 android:id="@+id/recycler_view"
                 android:clipToPadding="false"
-                android:paddingBottom="54dp"
+                android:paddingBottom="88dp"
                 app:layoutManager="LinearLayoutManager"
                 tools:listitem="@layout/fragment_file_explorer_item" />
         </LinearLayout>
@@ -105,7 +103,7 @@
     <include
         android:id="@+id/move_bar"
         android:layout_width="600dp"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:layout_gravity="center_horizontal|bottom"
         android:elevation="8dp"
@@ -113,4 +111,12 @@
         android:clickable="true"
         android:focusable="true"
         layout="@layout/move_bar"/>
+
+    <include
+        android:id="@+id/no_search_results_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center"
+        android:visibility="invisible"
+        layout="@layout/no_search_results" />
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

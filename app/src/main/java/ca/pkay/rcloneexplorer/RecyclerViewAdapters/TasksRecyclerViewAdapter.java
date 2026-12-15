@@ -26,10 +26,12 @@ import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.util.ArrayList;
 import java.util.List;
 
-import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity;
+import ca.pkay.rcloneexplorer.Activities.MainActivity;
 import ca.pkay.rcloneexplorer.Activities.TaskActivity;
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
@@ -37,7 +39,6 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject;
 import ca.pkay.rcloneexplorer.Items.Task;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;
-import es.dmoral.toasty.Toasty;
 
 public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecyclerViewAdapter.ViewHolder>{
 
@@ -73,27 +74,27 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
 
         int direction = selectedTask.getDirection();
 
-        if(direction == SyncDirectionObject.SYNC_LOCAL_TO_REMOTE || direction == SyncDirectionObject.COPY_LOCAL_TO_REMOTE){
-            holder.fromID.setVisibility(View.GONE);
-            holder.fromPath.setText(selectedTask.getLocalPath());
+        // Reset to/from labels each bind; the bisync branch overrides them, and RecyclerView recycles views.
+        holder.to.setText(this.context.getString(R.string.task_item_label_to));
+        holder.from.setText(this.context.getString(R.string.task_item_label_from));
 
-            holder.toID.setText(String.format("%s:", selectedTask.getRemoteId()));
-            holder.toPath.setText(selectedTask.getRemotePath());
+        if(direction == SyncDirectionObject.SYNC_LOCAL_TO_REMOTE || direction == SyncDirectionObject.COPY_LOCAL_TO_REMOTE){
+            holder.fromPath.setText(selectedTask.getLocalPath());
+            holder.toPath.setText(remotePath(selectedTask.getRemoteId(), selectedTask.getRemotePath()));
         }
 
         if(direction == SyncDirectionObject.SYNC_REMOTE_TO_LOCAL || direction == SyncDirectionObject.COPY_REMOTE_TO_LOCAL){
-            holder.fromID.setText(String.format("%s:", selectedTask.getRemoteId()));
-            holder.fromPath.setText(selectedTask.getRemotePath());
-
-            holder.toID.setVisibility(View.GONE);
+            holder.fromPath.setText(remotePath(selectedTask.getRemoteId(), selectedTask.getRemotePath()));
             holder.toPath.setText(selectedTask.getLocalPath());
         }
 
-        if(direction == SyncDirectionObject.SYNC_BIDIRECTIONAL || direction == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL){
-            holder.fromID.setText(String.format("%s:", selectedTask.getRemoteId()));
-            holder.fromPath.setText(selectedTask.getRemotePath());
+        if(direction == SyncDirectionObject.SYNC_REMOTE_TO_REMOTE || direction == SyncDirectionObject.COPY_REMOTE_TO_REMOTE){
+            holder.fromPath.setText(remotePath(selectedTask.getRemoteId(), selectedTask.getRemotePath()));
+            holder.toPath.setText(remotePath(selectedTask.getRemoteId2(), selectedTask.getRemotePath2()));
+        }
 
-            holder.toID.setVisibility(View.GONE);
+        if(direction == SyncDirectionObject.SYNC_BIDIRECTIONAL || direction == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL){
+            holder.fromPath.setText(remotePath(selectedTask.getRemoteId(), selectedTask.getRemotePath()));
             holder.toPath.setText(selectedTask.getLocalPath());
 
             holder.to.setText(this.context.getString(R.string.task_item_label_to_bisync));
@@ -103,6 +104,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
         switch (direction){
             case SyncDirectionObject.COPY_LOCAL_TO_REMOTE:
             case SyncDirectionObject.COPY_REMOTE_TO_LOCAL:
+            case SyncDirectionObject.COPY_REMOTE_TO_REMOTE:
                 holder.taskSyncDirection.setText(view.getResources().getString(R.string.copy));
                 break;
             case SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL:
@@ -122,7 +124,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
 
     public void addTask(Task data) {
         tasks.add(data);
-        notifyItemInserted(tasks.size());
+        notifyItemInserted(tasks.size() - 1);
     }
 
     public void setList(ArrayList<Task> data) {
@@ -142,8 +144,24 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
     }
 
     private void copyTask(Task task) {
-        task.setTitle(task.getTitle() + context.getString(R.string.task_copy_suffix));
-        Task newTask = (new DatabaseHandler(context)).createTask(task, false);
+        Task copy = new Task(0);
+        copy.setTitle(task.getTitle() + context.getString(R.string.task_copy_suffix));
+        copy.setRemoteId(task.getRemoteId());
+        copy.setRemoteType(task.getRemoteType());
+        copy.setRemotePath(task.getRemotePath());
+        copy.setLocalPath(task.getLocalPath());
+        copy.setRemoteId2(task.getRemoteId2());
+        copy.setRemoteType2(task.getRemoteType2());
+        copy.setRemotePath2(task.getRemotePath2());
+        copy.setDirection(task.getDirection());
+        copy.setMd5sum(task.getMd5sum());
+        copy.setWifionly(task.getWifionly());
+        copy.setFilterId(task.getFilterId());
+        copy.setDeleteExcluded(task.getDeleteExcluded());
+        copy.setOnFailFollowup(task.getOnFailFollowup());
+        copy.setOnSuccessFollowup(task.getOnSuccessFollowup());
+        copy.setTransfers(task.getTransfers());
+        Task newTask = (new DatabaseHandler(context)).createTask(copy, false);
         tasks.add(newTask);
         notifyItemInserted(tasks.size() - 1);
     }
@@ -167,6 +185,7 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
     private void showFileMenu(View view, final Task task) {
         PopupMenu popupMenu = new PopupMenu(context, view);
         popupMenu.getMenuInflater().inflate(R.menu.task_item_menu, popupMenu.getMenu());
+        androidx.core.view.MenuCompat.setGroupDividerEnabled(popupMenu.getMenu(), true);
         popupMenu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case R.id.action_start_task:
@@ -179,16 +198,22 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
                     copyTask(task);
                     break;
                 case R.id.action_delete_task:
-                    new DatabaseHandler(context).deleteTask(task.getId());
-                    notifyDataSetChanged();
-                    removeItem(task);
+                    new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+                            .setTitle(R.string.delete)
+                            .setMessage(context.getString(R.string.name_will_be_deleted, task.getTitle()))
+                            .setPositiveButton(R.string.delete, (dialog, which) -> {
+                                new DatabaseHandler(context).deleteTask(task.getId());
+                                removeItem(task);
+                            })
+                            .setNegativeButton(R.string.cancel, null)
+                            .show();
                     break;
                 case R.id.action_copy_id_task:
                     String id = String.valueOf(task.getId());
                     ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
                     ClipData clip = ClipData.newPlainText(clipboardID, id);
                     clipboard.setPrimaryClip(clip);
-                    Toasty.info(context, context.getResources().getString(R.string.task_copied_id_to_clipboard, id), Toast.LENGTH_SHORT, true).show();
+                    Toast.makeText(context, context.getResources().getString(R.string.task_copied_id_to_clipboard, id), Toast.LENGTH_SHORT).show();
                     break;
                 case R.id.action_add_to_home_screen:
                     if (android.os.Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -203,6 +228,11 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
         popupMenu.show();
     }
 
+    /** Remote locations are rendered in rclone notation (remote:path); local paths stay as-is. */
+    private static String remotePath(String remoteId, String path) {
+        return remoteId + ":" + path;
+    }
+
     public static class ViewHolder extends RecyclerView.ViewHolder {
 
         final View view;
@@ -210,8 +240,6 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
         final TextView taskName;
         final TextView to;
         final TextView from;
-        final TextView toID;
-        final TextView fromID;
         final TextView toPath;
         final TextView fromPath;
         final ImageButton fileOptions;
@@ -224,8 +252,6 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
             this.taskName = view.findViewById(R.id.taskName);
             this.to = view.findViewById(R.id.toLabel);
             this.from = view.findViewById(R.id.fromLabel);
-            this.toID = view.findViewById(R.id.toID);
-            this.fromID = view.findViewById(R.id.fromID);
             this.toPath = view.findViewById(R.id.toPath);
             this.fromPath = view.findViewById(R.id.fromPath);
             this.taskSyncDirection = view.findViewById(R.id.task_sync_direction);
@@ -234,10 +260,11 @@ public class TasksRecyclerViewAdapter extends RecyclerView.Adapter<TasksRecycler
     }
 
     private static void createShortcut(Context c, Task task) {
-        Intent intent = new Intent(TASK_SYNC_ACTION, Uri.EMPTY, c, ShortcutServiceActivity.class);
+        Intent intent = new Intent(TASK_SYNC_ACTION, Uri.EMPTY, c, MainActivity.class);
         intent.setAction(TASK_SYNC_ACTION);
-        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         intent.putExtra(EXTRA_TASK_ID, task.getId());
+        intent.putExtra(MainActivity.EXTRA_TASK_SHORTCUT_TOKEN, MainActivity.getOrCreateTaskShortcutToken(c));
 
         String id = String.valueOf(task.getTitle()+task.getLocalPath()+task.getRemotePath()+task.getDirection());
         ShortcutInfoCompat shortcut = new ShortcutInfoCompat.Builder(c, id)

@@ -34,6 +34,7 @@ class Provider(val name: String) {
      * One example is ftp: it will be changed to FTP.
      */
     fun getNameCapitalized(): String {
+        if (name.isEmpty()) return ""
 
         when(name) {
             "ftp" -> return "FTP"

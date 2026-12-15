@@ -10,8 +10,7 @@ import io.github.x0b.safdav.file.ItemAccess;
 import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
 
-import java.io.FileDescriptor;
-import java.io.FileInputStream;
+import java.io.EOFException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -46,13 +45,20 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     public InputStream readFile(SafFileItem documentUri) {
         Uri uri = documentUri.getFile().getUri();
         ContentResolver resolver = context.getContentResolver();
-        try (ParcelFileDescriptor parcelFileDescriptor = resolver.openFileDescriptor(uri, "r");) {
+        ParcelFileDescriptor parcelFileDescriptor = null;
+        try {
+            parcelFileDescriptor = resolver.openFileDescriptor(uri, "r");
             if (null == parcelFileDescriptor) {
                 throw new FileAccessError();
             }
-            FileDescriptor fileDescriptor = parcelFileDescriptor.getFileDescriptor();
-            return new FileInputStream(fileDescriptor);
+            return new ParcelFileDescriptor.AutoCloseInputStream(parcelFileDescriptor);
         } catch (IOException e) {
+            if (parcelFileDescriptor != null) {
+                try {
+                    parcelFileDescriptor.close();
+                } catch (IOException ignored) {
+                }
+            }
             return null;
         }
     }
@@ -75,22 +81,19 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     @Override
     public void writeFile(Uri documentUri, InputStream stream, long len) {
-        try (OutputStream os = context.getContentResolver().openOutputStream(documentUri);) {
+        if (len < 0) {
+            throw new IllegalArgumentException("Negative write length");
+        }
+        try (OutputStream os = openOutputStreamTruncating(documentUri)) {
             if (os == null) {
                 throw new FileAccessError();
             }
             try {
-                byte[] buffer = new byte[1024];
-                int blen = stream.read(buffer);
-                while (blen != -1) {
-                    len -= blen;
-                    os.write(buffer, 0, blen);
-                    // don't read past length
-                    if (len < 1) {
-                        break;
-                    }
-                    blen = stream.read(buffer);
+                long written = DocumentsContractAccess.copyBounded(stream, os, len);
+                if (written != len) {
+                    throw new FileAccessError(new EOFException("Short read: expected " + len + ", got " + written));
                 }
+                os.flush();
             } catch (IOException e) {
                 throw new FileAccessError(e);
             }
@@ -102,8 +105,19 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
     }
 
+    private OutputStream openOutputStreamTruncating(Uri documentUri) throws FileNotFoundException {
+        try {
+            return context.getContentResolver().openOutputStream(documentUri, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            return context.getContentResolver().openOutputStream(documentUri, "w");
+        }
+    }
+
     public SafFileItem createFile(Uri uri, String name, String mimeType) {
         DocumentFile parent = treeWalk(uri, true);
+        if (parent == null) {
+            throw new ItemNotFoundException();
+        }
         DocumentFile file = parent.createFile(mimeType, name);
         if (file == null) {
             throw new FileAccessError();
@@ -115,7 +129,15 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     @Override
     public SafFileItem createFile(Uri uri, String name, String mimeType, InputStream content, long len) {
         SafFileItem item = createFile(uri, name, mimeType);
-        writeFile(item.getFile().getUri(), content, len);
+        try {
+            writeFile(item.getFile().getUri(), content, len);
+        } catch (RuntimeException e) {
+            try {
+                item.getFile().delete();
+            } catch (Exception ignored) {
+            }
+            throw e;
+        }
         return item;
     }
 
@@ -142,8 +164,19 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     @Override
     public void copyItem(Uri srcUri, Uri dstUri) {
         DocumentFile srcFile = treeWalk(srcUri, false);
-        InputStream srcStream = readFile(new SafFileItem(srcFile));
-        createFile(dstUri, dstUri.getLastPathSegment(), srcFile.getType(), srcStream, srcFile.length());
+        if (srcFile == null) {
+            throw new ItemNotFoundException();
+        }
+        try (InputStream srcStream = readFile(new SafFileItem(srcFile))) {
+            if (srcStream == null) {
+                throw new FileAccessError();
+            }
+            String dstName = dstUri.getLastPathSegment();
+            String mimeType = srcFile.getType() != null ? srcFile.getType() : "application/octet-stream";
+            createFile(dstUri, dstName, mimeType, srcStream, srcFile.length());
+        } catch (IOException e) {
+            throw new FileAccessError(e);
+        }
     }
 
     @Override
@@ -174,10 +207,16 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     DocumentFile treeWalk(Uri uri, boolean parentDirIfNotExist) {
         DocumentFile subFolder = buildRoot(uri);
+        if (subFolder == null) {
+            return null;
+        }
         String path = uri.getPath();
         String mediaPath = path.substring(path.indexOf(':') + 1);
         String[] directories = mediaPath.split("/");
         for (String directory : directories) {
+            if (subFolder == null) {
+                return null;
+            }
             DocumentFile file = subFolder.findFile(directory);
             if (file == null && parentDirIfNotExist) {
                 return subFolder;

@@ -15,7 +15,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.preference.PreferenceManager;
@@ -38,8 +40,6 @@ import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter;
 import ca.pkay.rcloneexplorer.util.LargeParcel;
-import es.dmoral.toasty.Toasty;
-import jp.wasabeef.recyclerview.animators.LandingAnimator;
 
 public class RemoteDestinationDialog extends DialogFragment implements  SwipeRefreshLayout.OnRefreshListener,
                                                                         FileExplorerRecyclerViewAdapter.OnClickListener,
@@ -114,7 +114,6 @@ public class RemoteDestinationDialog extends DialogFragment implements  SwipeRef
         swipeRefreshLayout.setOnRefreshListener(this);
 
         RecyclerView recyclerView = view.findViewById(R.id.recycler_view);
-        recyclerView.setItemAnimator(new LandingAnimator());
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         View emptyFolderView = view.findViewById(R.id.empty_folder_view);
         View noSearchResultsView = view.findViewById(R.id.no_search_results_view);
@@ -158,6 +157,34 @@ public class RemoteDestinationDialog extends DialogFragment implements  SwipeRef
         }
 
        // ((TextView)view.findViewById(R.id.dialog_title)).setText(title);
+
+        final View appBar = view.findViewById(R.id.appBar);
+        final View moveBar = view.findViewById(R.id.move_bar);
+        final int appBarL = appBar != null ? appBar.getPaddingLeft() : 0;
+        final int appBarT = appBar != null ? appBar.getPaddingTop() : 0;
+        final int appBarR = appBar != null ? appBar.getPaddingRight() : 0;
+        final int appBarB = appBar != null ? appBar.getPaddingBottom() : 0;
+        final int moveBarL = moveBar != null ? moveBar.getPaddingLeft() : 0;
+        final int moveBarT = moveBar != null ? moveBar.getPaddingTop() : 0;
+        final int moveBarR = moveBar != null ? moveBar.getPaddingRight() : 0;
+        final int moveBarB = moveBar != null ? moveBar.getPaddingBottom() : 0;
+        final int rvL = recyclerView.getPaddingLeft();
+        final int rvT = recyclerView.getPaddingTop();
+        final int rvR = recyclerView.getPaddingRight();
+        final int rvB = recyclerView.getPaddingBottom();
+
+        ViewCompat.setOnApplyWindowInsetsListener(view, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            if (appBar != null) {
+                appBar.setPadding(appBarL + bars.left, appBarT + bars.top, appBarR + bars.right, appBarB);
+            }
+            if (moveBar != null) {
+                moveBar.setPadding(moveBarL + bars.left, moveBarT, moveBarR + bars.right, moveBarB + bars.bottom);
+            }
+            recyclerView.setPadding(rvL + bars.left, rvT, rvR + bars.right, rvB + bars.bottom);
+            return windowInsets;
+        });
 
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.DialogThemeFullScreen);
         builder.setView(view);
@@ -455,8 +482,9 @@ public class RemoteDestinationDialog extends DialogFragment implements  SwipeRef
         @Override
         protected void onPostExecute(List<FileItem> fileItems) {
             super.onPostExecute(fileItems);
+            if (!isAdded()) return;
             if (fileItems == null) {
-                Toasty.error(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show();
+                Toast.makeText(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT).show();
                 fileItems = new ArrayList<>();
             }
             directoryObject.setContent(fileItems);
@@ -493,10 +521,11 @@ public class RemoteDestinationDialog extends DialogFragment implements  SwipeRef
         @Override
         protected void onPostExecute(Boolean result) {
             super.onPostExecute(result);
+            if (!isAdded()) return;
             if (result) {
-                Toasty.success(context, getString(R.string.make_directory_success), Toast.LENGTH_SHORT, true).show();
+                Toast.makeText(context, getString(R.string.make_directory_success), Toast.LENGTH_SHORT).show();
             } else {
-                Toasty.error(context, getString(R.string.error_mkdir), Toast.LENGTH_SHORT, true).show();
+                Toast.makeText(context, getString(R.string.error_mkdir), Toast.LENGTH_SHORT).show();
             }
             if (!pathWhenTaskStarted.equals(directoryObject.getCurrentPath())) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted);

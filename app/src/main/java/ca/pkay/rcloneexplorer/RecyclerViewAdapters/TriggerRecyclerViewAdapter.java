@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.RecyclerViewAdapters;
 
+import android.widget.Toast;
+
 
 import static ca.pkay.rcloneexplorer.Items.Trigger.TRIGGER_DAY_FRI;
 import static ca.pkay.rcloneexplorer.Items.Trigger.TRIGGER_DAY_MON;
@@ -24,11 +26,15 @@ import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import ca.pkay.rcloneexplorer.Activities.TriggerActivity;
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler;
@@ -36,12 +42,12 @@ import ca.pkay.rcloneexplorer.Items.Task;
 import ca.pkay.rcloneexplorer.Items.Trigger;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Services.TriggerService;
-import es.dmoral.toasty.Toasty;
 
 public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
 
     private List<Trigger> triggers;
     private final Context context;
+    private final Map<Long, String> taskTitlesById = new HashMap<>();
 
     private static final int VIEW_TYPE_SCHEDULE = 0;
     private static final int VIEW_TYPE_INTERVAL = 1;
@@ -49,6 +55,17 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     public TriggerRecyclerViewAdapter(List<Trigger> triggers, Context context) {
         this.triggers = triggers;
         this.context = context;
+        preloadTaskTitles();
+    }
+
+    private void preloadTaskTitles() {
+        taskTitlesById.clear();
+        List<Task> tasks = new DatabaseHandler(context).getAllTasks();
+        if (tasks != null) {
+            for (Task task : tasks) {
+                taskTitlesById.put(task.getId(), task.getTitle());
+            }
+        }
     }
 
     @Override
@@ -82,9 +99,10 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     public void onBindViewHolder(@NonNull final RecyclerView.ViewHolder holder, final int position) {
         final Trigger selectedTrigger = triggers.get(position);
 
-        Task task = (new DatabaseHandler(context)).getTask(selectedTrigger.getTriggerTarget());
-        String targetTaskTitle = "ERR: NOTFOUND";
-        if(task != null){ targetTaskTitle = task.getTitle(); }
+        String targetTaskTitle = taskTitlesById.get(selectedTrigger.getTriggerTarget());
+        if (targetTaskTitle == null) {
+            targetTaskTitle = "ERR: NOTFOUND";
+        }
 
         switch (holder.getItemViewType()) {
             case VIEW_TYPE_SCHEDULE:
@@ -132,11 +150,12 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
         } else {
             new TriggerService(context).cancelTrigger(trigger.getId());
         }
-        Toasty.info(context, message).show();
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
     }
 
     public void setList(ArrayList<Trigger> data) {
-        triggers=data;
+        triggers = data;
+        preloadTaskTitles();
         notifyDataSetChanged();
     }
 
@@ -147,13 +166,20 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     }
 
     private void copyTrigger(Trigger trigger){
-        trigger.setTitle(trigger.getTitle() + context.getString(R.string.trigger_copy_suffix));
-        Trigger newTrigger = (new DatabaseHandler(context)).createTrigger(trigger, false);
+        Trigger copy = new Trigger(Trigger.TRIGGER_ID_DOESNTEXIST);
+        copy.setTitle(trigger.getTitle() + context.getString(R.string.trigger_copy_suffix));
+        copy.setEnabled(trigger.isEnabled());
+        copy.setWeekdays((byte) trigger.getWeekdays());
+        copy.setTime(trigger.getTime());
+        copy.setTriggerTarget(trigger.getTriggerTarget());
+        copy.setType(trigger.getType());
+        Trigger newTrigger = (new DatabaseHandler(context)).createTrigger(copy, false);
         triggers.add(newTrigger);
         notifyItemInserted(triggers.size() - 1);
     }
 
     public void deleteTrigger(Trigger trigger) {
+        new TriggerService(context).cancelTrigger(trigger.getId());
         new DatabaseHandler(context).deleteTrigger(trigger.getId());
         int index = triggers.indexOf(trigger);
         if (index >= 0) {
@@ -165,6 +191,7 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
     private void showFileMenu(View view, final Trigger trigger) {
         PopupMenu popupMenu = new PopupMenu(context, view);
         popupMenu.getMenuInflater().inflate(R.menu.trigger_item_menu, popupMenu.getMenu());
+        androidx.core.view.MenuCompat.setGroupDividerEnabled(popupMenu.getMenu(), true);
         popupMenu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case R.id.action_edit_trigger:
@@ -174,7 +201,12 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
                     copyTrigger(trigger);
                     break;
                 case R.id.action_delete_trigger:
-                    deleteTrigger(trigger);
+                    new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog)
+                            .setTitle(R.string.delete)
+                            .setMessage(context.getString(R.string.name_will_be_deleted, trigger.getTitle()))
+                            .setPositiveButton(R.string.delete, (dialog, which) -> deleteTrigger(trigger))
+                            .setNegativeButton(R.string.cancel, null)
+                            .show();
                     break;
                 default:
                     return false;
@@ -224,6 +256,8 @@ public class TriggerRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerVie
         private void setTextViewValue(TextView view, boolean disabled){
             if(!disabled){
                 view.setPaintFlags(view.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            } else {
+                view.setPaintFlags(view.getPaintFlags() & (~Paint.STRIKE_THRU_TEXT_FLAG));
             }
         }
 

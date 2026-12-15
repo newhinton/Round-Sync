@@ -24,7 +24,6 @@ import ca.pkay.rcloneexplorer.Items.FileItem;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
-import es.dmoral.toasty.Toasty;
 
 public class FilePropertiesDialog extends DialogFragment {
 
@@ -164,7 +163,7 @@ public class FilePropertiesDialog extends DialogFragment {
                 return;
             }
             clipboardManager.setPrimaryClip(clipData);
-            Toasty.info(context, getString(R.string.hash_copied_confirmation), Toast.LENGTH_SHORT, true).show();
+            Toast.makeText(context, getString(R.string.hash_copied_confirmation), Toast.LENGTH_SHORT).show();
         } else { // calculate md5
             if (asyncTasks[0] != null) {
                 asyncTasks[0].cancel(true);
@@ -183,7 +182,7 @@ public class FilePropertiesDialog extends DialogFragment {
                 return;
             }
             clipboardManager.setPrimaryClip(clipData);
-            Toasty.info(context, getString(R.string.hash_copied_confirmation), Toast.LENGTH_SHORT, true).show();
+            Toast.makeText(context, getString(R.string.hash_copied_confirmation), Toast.LENGTH_SHORT).show();
         } else { // calculate sha1
             if (asyncTasks[1] != null) {
                 asyncTasks[1].cancel(true);
@@ -219,6 +218,7 @@ public class FilePropertiesDialog extends DialogFragment {
         @Override
         protected void onPostExecute(String md5) {
             super.onPostExecute(md5);
+            if (!isAdded()) return;
             ((TextView)view.findViewById(R.id.file_md5)).setText(md5);
 
             if (!md5.equals(getString(R.string.hash_error)) && !md5.equals(getString(R.string.hash_unsupported))) {
@@ -246,6 +246,7 @@ public class FilePropertiesDialog extends DialogFragment {
         @Override
         protected void onPostExecute(String sha1) {
             super.onPostExecute(sha1);
+            if (!isAdded()) return;
             ((TextView)view.findViewById(R.id.file_sha1)).setText(sha1);
 
             if (!sha1.equals(getString(R.string.hash_error)) && !sha1.equals(getString(R.string.hash_unsupported))) {

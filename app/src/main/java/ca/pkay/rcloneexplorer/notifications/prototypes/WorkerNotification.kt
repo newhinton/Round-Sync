@@ -3,22 +3,19 @@ package ca.pkay.rcloneexplorer.notifications.prototypes
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.WorkManager
-import ca.pkay.rcloneexplorer.BroadcastReceivers.SyncRestartAction
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.notifications.GenericSyncNotification
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
-import ca.pkay.rcloneexplorer.workmanager.SyncWorker
-import ca.pkay.rcloneexplorer.workmanager.SyncWorker.Companion.EXTRA_TASK_ID
-import de.felixnuesse.extract.extensions.tag
-import de.felixnuesse.extract.notifications.DiscardChannels
+import de.schuelken.cloudbridge.extensions.tag
+import de.schuelken.cloudbridge.notifications.DiscardChannels
 import java.util.UUID
 
 abstract class WorkerNotification(var mContext: Context) {
@@ -26,10 +23,12 @@ abstract class WorkerNotification(var mContext: Context) {
     abstract val CHANNEL_ID: String
 
 
-    open val CHANNEL_SUCCESS_ID = this.CHANNEL_ID + "_success"
-    open val CHANNEL_FAIL_ID = this.CHANNEL_ID + "_fail"
+    open val CHANNEL_SUCCESS_ID: String
+        get() = "${CHANNEL_ID}_success"
+    open val CHANNEL_FAIL_ID: String
+        get() = "${CHANNEL_ID}_fail"
 
-    val GROUP_ID = "de.felixnuesse.extract.taskworker.group"
+    val GROUP_ID = "de.schuelken.cloudbridge.taskworker.group"
     val GROUP_DESCRIPTION = mContext.getString(R.string.workernotification_group_description)
 
 
@@ -52,7 +51,8 @@ abstract class WorkerNotification(var mContext: Context) {
     abstract val PERSISTENT_NOTIFICATION_ID: Int
 
     // Check if those can stay the same when channels are muted
-    val SUMMARY_GROUP = this.CHANNEL_ID + "_summary"
+    val SUMMARY_GROUP: String
+        get() = "${CHANNEL_ID}_summary"
     abstract val SUMMARY_ID: Int
 
 
@@ -103,14 +103,8 @@ abstract class WorkerNotification(var mContext: Context) {
             title: String,
             content: String,
             notificationId: Int,
-            taskid: Long
+            retryAction: PendingIntent?
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i,
-                GenericSyncNotification.getFlags()
-        )
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
                 .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
                 .setContentTitle(serviceFailed)
@@ -120,11 +114,10 @@ abstract class WorkerNotification(var mContext: Context) {
                 )
                 .setGroup(OPERATION_FAILED_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(
-                        R.drawable.ic_refresh,
-                        mContext.getString(R.string.retry_failed_sync),
-                        retryPendingIntent
-                )
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        if (retryAction != null) {
+            builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 
@@ -132,14 +125,8 @@ abstract class WorkerNotification(var mContext: Context) {
             title: String,
             content: String,
             notificationId: Int,
-            taskid: Long
+            retryAction: PendingIntent?
     ) {
-        val i = Intent(mContext, SyncRestartAction::class.java)
-        i.putExtra(EXTRA_TASK_ID, taskid)
-
-        val retryPendingIntent = PendingIntent.getService(mContext, taskid.toInt(), i,
-                GenericSyncNotification.getFlags()
-        )
         val builder = NotificationCompat.Builder(mContext, CHANNEL_FAIL_ID)
                 .setSmallIcon(R.drawable.ic_twotone_cloud_error_24)
                 .setContentTitle(serviceCancelled)
@@ -149,11 +136,10 @@ abstract class WorkerNotification(var mContext: Context) {
                 )
                 .setGroup(OPERATION_FAILED_GROUP)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(
-                        R.drawable.ic_refresh,
-                        mContext.getString(R.string.retry_failed_sync),
-                        retryPendingIntent
-                )
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        if (retryAction != null) {
+            builder.addAction(R.drawable.ic_refresh, mContext.getString(R.string.retry_failed_sync), retryAction)
+        }
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 
@@ -163,6 +149,7 @@ abstract class WorkerNotification(var mContext: Context) {
                 .setContentTitle(String.format(serviceSuccess, title))
                 .setContentText(content)
                 .setGroup(SUMMARY_GROUP)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
 
 
@@ -171,6 +158,7 @@ abstract class WorkerNotification(var mContext: Context) {
                 .setContentTitle(String.format(serviceSuccess, title))
                 .setGroup(SUMMARY_GROUP)
                 .setGroupSummary(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         NotificationUtils.createNotification(mContext, SUMMARY_ID, summaryNotification.build())
     }
 
@@ -192,7 +180,7 @@ abstract class WorkerNotification(var mContext: Context) {
                 R.drawable.ic_twotone_rounded_cloud_sync_24,
                 bigTextArray,
                 percent,
-                SyncWorker::class.java,
+                MainActivity::class.java,
                 null,
                 CHANNEL_ID
         )

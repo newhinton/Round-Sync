@@ -9,15 +9,18 @@
     tools:context=".Activities.SharingActivity">
 
     <com.google.android.material.appbar.AppBarLayout
+        android:id="@+id/appBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        app:elevation="0dp">
 
-        <androidx.appcompat.widget.Toolbar
+        <com.google.android.material.appbar.MaterialToolbar
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            app:cardCornerRadius="@dimen/cardCornerRadius"
-            style="@style/MainViewToolbar"/>
+            android:background="?attr/colorSurface"
+            app:titleTextColor="?attr/colorOnSurface"
+            app:navigationIconTint="?attr/colorOnSurface" />
 
         <de.felixnuesse.ui.BreadcrumbView
             android:id="@+id/breadcrumb_view"

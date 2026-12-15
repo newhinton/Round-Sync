@@ -1,7 +1,21 @@
-Round Sync helps you to mange your files, everywhere you go, on your local device or on most cloud providers.
+Manage cloud storage and local files together on Android. Browse folders, move and rename files, and upload or download what you need from your phone or tablet.
 
-* <b>File Management:</b> You can list, view, download, upload, move, rename, delete files and folders
-* <b>Streaming:</b> Stream media files, serve files and directories over FTP, HTTP, WebDAV or DLNA
-* <b>Syncing:</b> You can create tasks to automatically schedule syncs of your files
-* <b>Material Design:</b> Supports automatic dark theme in the style of material you!
-* <b>Access everything:</b> Supports Storage Access Framework (SAF) for SD card and USB device access, regular storage devices and of course any cloud compatible with rclone.
+CONNECT YOUR STORAGE
+Connect rclone-compatible services including Google Drive, OneDrive, Dropbox, S3, WebDAV, SFTP, Internxt, and Drime. Set up supported providers directly in the app, or import your existing rclone configuration. For Internxt, sign in with a one-time 2FA code or enable Auto-Login (2FA Seed) so expiring sessions renew automatically for scheduled syncs.
+
+FIND FILES ACROSS DRIVES
+Search the current folder, include subfolders, or search across drives with offline indexing enabled. Narrow results by file type, size, or date.
+
+SCHEDULE AND TRACK TRANSFERS
+Set up recurring copies and syncs, and see progress and estimated time remaining for active transfers when available.
+
+ENCRYPT, STREAM AND SERVE
+Encrypt files before upload with a configured rclone Crypt remote. Stream media or serve files and folders over HTTP, WebDAV, FTP or DLNA.
+
+WORK WITH ANDROID
+Share files to CloudBridge from other apps, and use Android’s file picker to access supported SD cards and USB storage. Choose from light, dark and AMOLED themes in the Material 3 Expressive interface.
+
+CloudBridge is open source under the GPLv3 license. It connects to storage you provide directly from your device with no middleman server. Supported features depend on your provider and configuration.
+
+Documentation: https://thies2005.github.io/CloudBridge/
+Source code and support: https://github.com/thies2005/CloudBridge

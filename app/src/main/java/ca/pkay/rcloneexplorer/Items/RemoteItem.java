@@ -10,6 +10,7 @@ import androidx.preference.PreferenceManager;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -61,6 +62,9 @@ public class RemoteItem implements Comparable<RemoteItem>, Parcelable {
     public static final int YANDEX = 32;
     public static final int HTTP = 33;
     public static final int PREMIUMIZEME = 34;
+    public static final int INTERNXT = 35;
+    public static final int DRIME = 36;
+    public static final int KDRIVE = 37;
 
     private String name;
     @Deprecated
@@ -143,6 +147,7 @@ public class RemoteItem implements Comparable<RemoteItem>, Parcelable {
             case SHAREFILE:
             case ONEDRIVE:
             case YANDEX:
+            case KDRIVE:
             case AMAZON_DRIVE:
             case GOOGLE_PHOTOS:
             case GOOGLE_DRIVE:
@@ -187,6 +192,14 @@ public class RemoteItem implements Comparable<RemoteItem>, Parcelable {
 
     public String getTypeReadable() {
         return this.typeReadable;
+    }
+
+    public boolean isSmb() {
+        return "smb".equals(this.typeReadable);
+    }
+
+    public boolean isDirectSmb() {
+        return isSmb() && !isAlias && !isCrypt && !isCache;
     }
 
     public boolean isCrypt() {
@@ -349,6 +362,12 @@ public class RemoteItem implements Comparable<RemoteItem>, Parcelable {
                 return PUTIO;
             case "premiumizeme":
                 return PREMIUMIZEME;
+            case "internxt":
+                return INTERNXT;
+            case "drime":
+                return DRIME;
+            case "kdrive":
+                return KDRIVE;
             default:
                 return -1;
         }
@@ -416,7 +435,7 @@ public class RemoteItem implements Comparable<RemoteItem>, Parcelable {
         } else if (!this.isPinned && remoteItem.isPinned) {
             return 1;
         }
-        return getDisplayName().toLowerCase().compareTo(remoteItem.getDisplayName().toLowerCase());
+        return getDisplayName().toLowerCase(Locale.ROOT).compareTo(remoteItem.getDisplayName().toLowerCase(Locale.ROOT));
     }
 
     @Override

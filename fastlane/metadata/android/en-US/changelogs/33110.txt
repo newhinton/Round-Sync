@@ -1,0 +1,3 @@
+• Per-ABI F-Droid packaging support (~30–33 MB per device instead of ~110 MB universal APK).
+• Tracked rclone as a Git submodule at rclone/src with JDK 21 CI alignment and version-agnostic F-Droid build preparation.
+• Updated English and German store descriptions with named cloud providers and Internxt 2FA Auto-Login details.

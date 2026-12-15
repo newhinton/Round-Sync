@@ -1,20 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android">
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
         android:id="@+id/action_start_task"
         android:icon="@drawable/ic_cloud_download_black_24dp"
-        android:title="@string/start_task" />
+        android:title="@string/start_task"
+        app:iconTint="?attr/colorOnSurfaceVariant" />
     <item
         android:id="@+id/action_edit_task"
         android:icon="@drawable/ic_edit_black"
-        android:title="@string/edit" />
+        android:title="@string/edit"
+        app:iconTint="?attr/colorOnSurfaceVariant" />
     <item
         android:id="@+id/action_copy_task"
         android:title="@string/copy" />
-    <item
-        android:id="@+id/action_delete_task"
-        android:icon="@drawable/ic_delete_black"
-        android:title="@string/delete" />
+    <group android:id="@+id/menu_group_destructive">
+        <item
+            android:id="@+id/action_delete_task"
+            android:icon="@drawable/ic_delete_black"
+            android:title="@string/delete"
+            app:iconTint="?attr/colorOnSurfaceVariant" />
+    </group>
     <item
         android:id="@+id/action_copy_id_task"
         android:title="@string/copy_taskid" />

@@ -19,6 +19,8 @@ import androidx.fragment.app.FragmentActivity;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import java.lang.ref.WeakReference;
+
 import ca.pkay.rcloneexplorer.InteractiveRunner;
 import ca.pkay.rcloneexplorer.InteractiveRunner.ErrorHandler;
 import ca.pkay.rcloneexplorer.InteractiveRunner.Step;
@@ -30,7 +32,6 @@ import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper;
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.InitOauthStep;
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.OauthFinishStep;
 import ca.pkay.rcloneexplorer.util.FLog;
-import es.dmoral.toasty.Toasty;
 
 public class RemotePropertiesDialog extends DialogFragment {
 
@@ -99,7 +100,7 @@ public class RemotePropertiesDialog extends DialogFragment {
 
         View authorizeContainer = view.findViewById(R.id.remote_authorization_container);
         if (remote.isOAuth()) {
-            authorizeContainer.setOnClickListener(v -> new ReconnectRemoteTask(rclone, remote, context).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR));
+            authorizeContainer.setOnClickListener(v -> new ReconnectRemoteTask(this, rclone, remote, context).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR));
         } else {
             authorizeContainer.setVisibility(View.GONE);
         }
@@ -132,6 +133,9 @@ public class RemotePropertiesDialog extends DialogFragment {
     private void updateStorageUsage() {
         remoteStorageStats.setText(R.string.calculating);
         new AboutRemoteTask(rclone, remote, result -> {
+            if (!isAdded()) {
+                return;
+            }
             if (result.hasFailed()) {
                 remoteStorageStats.setText(R.string.remote_properties_about_failed);
                 return;
@@ -193,21 +197,23 @@ public class RemotePropertiesDialog extends DialogFragment {
         }
     }
 
-    private static class ReconnectRemoteTask extends AsyncTask<Void, Void, Void> {
+    private static class ReconnectRemoteTask extends AsyncTask<Void, Void, Boolean> {
 
-        private Rclone rclone;
-        private RemoteItem remoteItem;
-        private Context context;
+        private final WeakReference<RemotePropertiesDialog> dialogRef;
+        private final Rclone rclone;
+        private final RemoteItem remoteItem;
+        private final Context context;
 
-        public ReconnectRemoteTask(Rclone rclone, RemoteItem remoteItem, Context context) {
+        public ReconnectRemoteTask(RemotePropertiesDialog dialog, Rclone rclone, RemoteItem remoteItem, Context context) {
+            this.dialogRef = new WeakReference<>(dialog);
             this.rclone = rclone;
             this.remoteItem = remoteItem;
             this.context = context;
         }
 
         @Override
-        protected Void doInBackground(Void... params) {
-            Context appContext = context.getApplicationContext();
+        protected Boolean doInBackground(Void... params) {
+            final boolean[] activityNotFound = {false};
             final Process process = rclone.reconnectRemote(remoteItem);
             if (process != null) {
                 // Since this is invoked on already existing remotes, we need
@@ -241,7 +247,7 @@ public class RemotePropertiesDialog extends DialogFragment {
                     process.destroy();
                     // Appcenter #965158510
                     if (e instanceof ActivityNotFoundException) {
-                        Toasty.error(appContext, appContext.getString(R.string.no_app_found_for_this_link), Toast.LENGTH_LONG).show();
+                        activityNotFound[0] = true;
                     }
                 };
 
@@ -255,7 +261,16 @@ public class RemotePropertiesDialog extends DialogFragment {
                     FLog.e(TAG, "doInBackground: ", e);
                 }
             }
-            return null;
+            return activityNotFound[0];
+        }
+
+        @Override
+        protected void onPostExecute(Boolean activityNotFound) {
+            super.onPostExecute(activityNotFound);
+            RemotePropertiesDialog dialog = dialogRef.get();
+            if (Boolean.TRUE.equals(activityNotFound) && dialog != null && dialog.isAdded()) {
+                Toast.makeText(dialog.requireContext(), dialog.getString(R.string.no_app_found_for_this_link), Toast.LENGTH_LONG).show();
+            }
         }
     }
 }

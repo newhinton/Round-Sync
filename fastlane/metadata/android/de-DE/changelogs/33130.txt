@@ -1,0 +1,1 @@
+Infomaniak kDrive wird jetzt mit rclone 1.76.1 unterstützt. Die Verbesserungen bei der Internxt-Anmeldung bleiben erhalten. Die Aktion „Erneut versuchen“ funktioniert jetzt in Benachrichtigungen für Synchronisierungen und einzelne Uploads und Downloads mit wiederverwendbaren Quellen. SMB-Freigaben lassen sich direkt öffnen, wenn die Serverübersicht fehlschlägt.

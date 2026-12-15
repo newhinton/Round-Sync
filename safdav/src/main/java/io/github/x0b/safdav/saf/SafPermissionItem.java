@@ -32,7 +32,7 @@ public class SafPermissionItem implements SafItem {
         rfc1123 = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
         rfc1123.setTimeZone(TimeZone.getTimeZone("GMT"));
 
-        rfc3339 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault());
+        rfc3339 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         rfc3339.setTimeZone(TimeZone.getTimeZone("UTC"));
     }
 
@@ -48,7 +48,7 @@ public class SafPermissionItem implements SafItem {
         rfc1123 = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
         rfc1123.setTimeZone(TimeZone.getTimeZone("GMT"));
 
-        rfc3339 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault());
+        rfc3339 = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         rfc3339.setTimeZone(TimeZone.getTimeZone("UTC"));
     }
 

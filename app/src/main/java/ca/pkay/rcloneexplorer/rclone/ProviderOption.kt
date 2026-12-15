@@ -1,7 +1,7 @@
 package ca.pkay.rcloneexplorer.rclone
 
 import android.util.Log
-import de.felixnuesse.extract.extensions.tag
+import de.schuelken.cloudbridge.extensions.tag
 import org.json.JSONObject
 import java.util.Objects
 
@@ -32,7 +32,7 @@ class ProviderOption {
 
                 item.name = data.optString("Name")
                 item.help = data.optString("Help")
-                item.provider = data.optString("Type")
+                item.provider = data.optString("Provider")
                 item.default = data.optString("Default")
                 //item.value = data.get("Value")
                 item.shortOpt = data.optString("ShortOpt")
@@ -68,6 +68,7 @@ class ProviderOption {
 
 
     fun getNameCapitalized(): String {
+        if (name.isEmpty()) return ""
         var tempName = name
         var wasSpace = false
         var capitalized = tempName[0].uppercaseChar().toString()

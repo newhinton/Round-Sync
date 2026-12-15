@@ -1,0 +1,200 @@
+Categories:
+  - Cloud Storage & File Sync
+  - File Manager
+  - File Transfer
+License: GPL-3.0-only
+AuthorName: thies2005
+WebSite: https://thies2005.github.io/CloudBridge/
+SourceCode: https://github.com/thies2005/CloudBridge
+IssueTracker: https://github.com/thies2005/CloudBridge/issues
+Translation:
+  https://github.com/thies2005/CloudBridge/blob/master/CONTRIBUTING.md#localize-cloudbridge
+Changelog: https://github.com/thies2005/CloudBridge/releases
+
+AutoName: CloudBridge
+
+RepoType: git
+Repo: https://github.com/thies2005/CloudBridge.git
+
+Builds:
+  - versionName: 1.1.2
+    versionCode: 33116
+    disable: Local candidate; publish v1.1.2 and pin SHA/codes before enabling
+    commit: v1.1.2
+    subdir: app
+    submodules: true
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev
+      - apt-get install -y -t trixie-backports golang-go
+    gradle:
+      - oss
+    output:
+      build/outputs/apk/oss/release/cloudbridge_v*-oss-armeabi-v7a-release-unsigned.apk
+    binary:
+      https://github.com/thies2005/CloudBridge/releases/download/v%v/cloudbridge_v%v-oss-armeabi-v7a-release.apk
+    srclibs:
+      - go@go1.26.0
+    prebuild:
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH="$$go$$/bin:$PATH"
+      - echo "de.schuelken.cloudbridge.goExecutable=$$go$$/bin/go" >> ../gradle.properties
+      - sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - bash ../scripts/prepare-fdroid.sh --prune-fixtures
+    scanignore:
+      - rclone/src/cmd/selfupdate/testdata
+      - rclone/src/cmd/serve/http/testdata
+      - rclone/src/cmd/lsf/testfiles
+      - rclone/src/cmd/gui/dist.zip
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/nodes
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/children
+    ndk: 29.0.14206865
+    gradleprops:
+      - unsignedRelease=true
+      - rcloneOffline=true
+      - targetAbi=armeabi-v7a
+
+  - versionName: 1.1.2
+    versionCode: 33117
+    disable: Local candidate; publish v1.1.2 and pin SHA/codes before enabling
+    commit: v1.1.2
+    subdir: app
+    submodules: true
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev
+      - apt-get install -y -t trixie-backports golang-go
+    gradle:
+      - oss
+    output: build/outputs/apk/oss/release/cloudbridge_v*-oss-arm64-v8a-release-unsigned.apk
+    binary:
+      https://github.com/thies2005/CloudBridge/releases/download/v%v/cloudbridge_v%v-oss-arm64-v8a-release.apk
+    srclibs:
+      - go@go1.26.0
+    prebuild:
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH="$$go$$/bin:$PATH"
+      - echo "de.schuelken.cloudbridge.goExecutable=$$go$$/bin/go" >> ../gradle.properties
+      - sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - bash ../scripts/prepare-fdroid.sh --prune-fixtures
+    scanignore:
+      - rclone/src/cmd/selfupdate/testdata
+      - rclone/src/cmd/serve/http/testdata
+      - rclone/src/cmd/lsf/testfiles
+      - rclone/src/cmd/gui/dist.zip
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/nodes
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/children
+    ndk: 29.0.14206865
+    gradleprops:
+      - unsignedRelease=true
+      - rcloneOffline=true
+      - targetAbi=arm64-v8a
+
+  - versionName: 1.1.2
+    versionCode: 33118
+    disable: Local candidate; publish v1.1.2 and pin SHA/codes before enabling
+    commit: v1.1.2
+    subdir: app
+    submodules: true
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev
+      - apt-get install -y -t trixie-backports golang-go
+    gradle:
+      - oss
+    output: build/outputs/apk/oss/release/cloudbridge_v*-oss-x86-release-unsigned.apk
+    binary:
+      https://github.com/thies2005/CloudBridge/releases/download/v%v/cloudbridge_v%v-oss-x86-release.apk
+    srclibs:
+      - go@go1.26.0
+    prebuild:
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH="$$go$$/bin:$PATH"
+      - echo "de.schuelken.cloudbridge.goExecutable=$$go$$/bin/go" >> ../gradle.properties
+      - sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - bash ../scripts/prepare-fdroid.sh --prune-fixtures
+    scanignore:
+      - rclone/src/cmd/selfupdate/testdata
+      - rclone/src/cmd/serve/http/testdata
+      - rclone/src/cmd/lsf/testfiles
+      - rclone/src/cmd/gui/dist.zip
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/nodes
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/children
+    ndk: 29.0.14206865
+    gradleprops:
+      - unsignedRelease=true
+      - rcloneOffline=true
+      - targetAbi=x86
+
+  - versionName: 1.1.2
+    versionCode: 33119
+    disable: Local candidate; publish v1.1.2 and pin SHA/codes before enabling
+    commit: v1.1.2
+    subdir: app
+    submodules: true
+    sudo:
+      - apt-get update
+      - apt-get install -y gcc libc-dev
+      - apt-get install -y -t trixie-backports golang-go
+    gradle:
+      - oss
+    output: build/outputs/apk/oss/release/cloudbridge_v*-oss-x86_64-release-unsigned.apk
+    binary:
+      https://github.com/thies2005/CloudBridge/releases/download/v%v/cloudbridge_v%v-oss-x86_64-release.apk
+    srclibs:
+      - go@go1.26.0
+    prebuild:
+      - pushd $$go$$/src
+      - ./make.bash
+      - popd
+      - export PATH="$$go$$/bin:$PATH"
+      - echo "de.schuelken.cloudbridge.goExecutable=$$go$$/bin/go" >> ../gradle.properties
+      - sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - bash ../scripts/prepare-fdroid.sh --prune-fixtures
+    scanignore:
+      - rclone/src/cmd/selfupdate/testdata
+      - rclone/src/cmd/serve/http/testdata
+      - rclone/src/cmd/lsf/testfiles
+      - rclone/src/cmd/gui/dist.zip
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/nodes
+      - rclone/cache/gopath/pkg/mod/golang.org/x/net@*/publicsuffix/data/children
+    ndk: 29.0.14206865
+    gradleprops:
+      - unsignedRelease=true
+      - rcloneOffline=true
+      - targetAbi=x86_64
+
+AllowedAPKSigningKeys: a352eceb86e3d2fdd6a68ff68ab0637e978b843c8d885fa79e87e16b0cd06993
+
+MaintainerNotes: |
+  Per-ABI reproducible builds matching the upstream developer-signed OSS APKs
+  (+6 armeabi-v7a, +7 arm64-v8a, +8 x86, +9 x86_64). Keep binary and
+  AllowedAPKSigningKeys: developer-signed distribution only.
+  Go 1.26.0 is compiled from F-Droid's official go srclib outside the app source
+  tree (bootstrapped with Debian trixie-backports golang-go). Upstream GitHub CI
+  uses JDK 21 to match F-Droid's default trixie JDK.
+  rclone is tracked as a Git submodule at rclone/src and built offline with
+  noselfupdate,nogui. scripts/prepare-fdroid.sh verifies the submodule SHA,
+  downloads Go modules, and scripts/fdroid_prepare.py asserts cmd/gui is absent
+  from all four ABI production graphs and protects all compiled/embedded inputs
+  before pruning unused test fixtures and foreign-language bindings.
+  The four rclone/src scanignore entries cover tracked test fixtures and the
+  uncompiled GUI archive; the two x/net publicsuffix entries are embedded lookup
+  tables required by production.
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[\d.]+$
+VercodeOperation:
+  - '%c + 6'
+  - '%c + 7'
+  - '%c + 8'
+  - '%c + 9'
+UpdateCheckData: app/build.gradle|versionCode .*:\s*(\d+)|.|versionName .*:\s*'([^']+)'
+CurrentVersion: 1.1.2
+CurrentVersionCode: 33119

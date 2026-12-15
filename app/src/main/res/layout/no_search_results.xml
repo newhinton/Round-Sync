@@ -26,9 +26,9 @@
             <ImageView
                 android:layout_width="140dp"
                 android:layout_height="140dp"
-                android:contentDescription="@string/content_description_circle"
+                android:importantForAccessibility="no"
                 android:src="@drawable/ic_circle"
-                app:tint="@color/cardColor" />
+                app:tint="?attr/colorSecondaryContainer" />
 
             <ImageView
                 android:layout_width="80dp"
@@ -36,7 +36,7 @@
                 android:layout_gravity="center"
                 android:contentDescription="@string/no_search_results"
                 android:src="@drawable/ic_search"
-                app:tint="@color/iconTint" />
+                app:tint="?attr/colorOnSecondaryContainer" />
         </FrameLayout>
 
         <TextView

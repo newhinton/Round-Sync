@@ -13,12 +13,13 @@ public class ChangelogActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         ActivityHelper.applyTheme(this);
+        super.onCreate(savedInstanceState);
         try {
             setContentView(R.layout.activity_changelog);
         } catch (Exception e) {
             MarkdownView.closeOnMissingWebView(this, e);
+            return;
         }
         Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);

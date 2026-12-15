@@ -23,13 +23,7 @@ class GenericSyncNotification(var mContext: Context) {
         cancelIntent: PendingIntent?,
         channelID: String
     ): NotificationCompat.Builder {
-        val bigText = StringBuilder()
-        for (i in bigTextArray.indices) {
-            bigText.append(bigTextArray[i])
-            if (i < 4) {
-                bigText.append("\n")
-            }
-        }
+        val bigText = bigTextArray.joinToString("\n")
         val foregroundIntent = Intent(mContext, cls)
         val pendingIntent = PendingIntent.getActivity(mContext, 0, foregroundIntent, FLAG_IMMUTABLE)
 
@@ -42,8 +36,9 @@ class GenericSyncNotification(var mContext: Context) {
             .setContentTitle(title)
             .setContentText(content)
             .setContentIntent(pendingIntent)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText.toString()))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
             .setProgress(100, percent, false)
 

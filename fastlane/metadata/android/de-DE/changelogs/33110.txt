@@ -1,0 +1,3 @@
+• Unterstützung für ABI-spezifische F-Droid-Pakete (~30–33 MB pro Gerät statt ~110 MB Universal-APK).
+• rclone als Git-Submodul unter rclone/src, JDK-21-CI-Angleichung und versionsunabhängige F-Droid-Vorbereitung.
+• Aktualisierte deutsche und englische Store-Beschreibungen mit genannten Cloud-Anbietern und Internxt-2FA-Auto-Login.

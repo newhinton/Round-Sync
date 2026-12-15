@@ -1,0 +1,1 @@
+CloudBridge reagiert beim Import einer passwortgeschützten rclone-Konfiguration und beim erneuten Öffnen mit gesperrter Konfiguration wieder zuverlässig. Importe und geteilte Dateien werden genauer geprüft. Fehler beim Verschieben und teilweisen Lesen von Dateien über Android-Speicheranbieter wurden behoben. Barrierefreiheit und Tablet-Layouts wurden verbessert.

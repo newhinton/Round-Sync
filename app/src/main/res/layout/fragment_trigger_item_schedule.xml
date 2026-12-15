@@ -6,15 +6,16 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:orientation="vertical">
 
-    <androidx.cardview.widget.CardView
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.Material3.CardView.Filled"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_margin="8dp"
-        android:elevation="4dp"
-        android:theme="@style/SecondaryCardStyle"
-        style="@style/SecondaryCardStyle"
-        app:cardCornerRadius="@dimen/cardCornerRadius"
-        app:contentPadding="@dimen/cardPadding">
+        app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+        app:cardCornerRadius="24dp"
+        app:cardElevation="0dp"
+        app:contentPadding="@dimen/cardPadding"
+        app:strokeWidth="0dp">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
@@ -25,7 +26,7 @@
                 android:id="@+id/triggerIcon"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="#00FFFFFF"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/enabled"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
@@ -34,12 +35,15 @@
 
             <TextView
                 android:id="@+id/triggerName"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_marginTop="8dp"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif"
+                android:maxLines="2"
                 android:textSize="16sp"
+                app:layout_constraintEnd_toStartOf="@id/triggerOptions"
                 app:layout_constraintStart_toEndOf="@+id/triggerIcon"
                 app:layout_constraintTop_toTopOf="parent"
                 tools:text="Triggername" />
@@ -52,8 +56,11 @@
                 android:layout_centerVertical="true"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/file_options_content_description"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
                 android:padding="4dp"
                 android:src="@drawable/ic_more_vert"
+                app:tint="?attr/colorOnSurfaceVariant"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
@@ -149,13 +156,16 @@
 
             <TextView
                 android:id="@+id/trigger_target"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toEndOf="@+id/trigger_target_label"
                 app:layout_constraintTop_toTopOf="@+id/trigger_target_label" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
-    </androidx.cardview.widget.CardView>
+    </com.google.android.material.card.MaterialCardView>
 
 </LinearLayout>

@@ -27,6 +27,7 @@ import ca.pkay.rcloneexplorer.RcloneRcd;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.FlagsUtil;
 import ca.pkay.rcloneexplorer.util.NotificationUtils;
+import ca.pkay.rcloneexplorer.util.TransferLocks;
 
 
 public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
@@ -50,10 +51,16 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
      */
     private static final int ALIVE_SECONDS_CRITICAL = 30;
 
+    private static volatile RcdService activeInstance;
     private RcloneRcd rcloneRcd;
+    private final Object stateLock = new Object();
     private boolean shutdown;
-    private Boolean available;
+    private volatile boolean available;
+    private final Object onlineLock = new Object();
     private long initNanosTimestamp = 0;
+    // Held only while VCP/rcd jobs are actively running, so the device does not enter Doze
+    // and stall transfers with the screen off.
+    private TransferLocks activeTransferLocks;
 
     private final IBinder binder = new RcdBinder();
     private NotificationManagerCompat notificationManager;
@@ -73,16 +80,17 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     @Override
     public void onRcdJobsUpdate(@NonNull SparseArray<RcloneRcd.JobStatusResponse> status) {
         onNotifyUse();
-        if(shutdown) {
-            FLog.w(TAG, "Unexpected jobs update after service shutdown, reviving service");
-            showNotification();
-            shutdown = false;
+        synchronized (stateLock) {
+            if (shutdown) {
+                FLog.w(TAG, "Ignoring jobs update after service shutdown");
+                return;
+            }
         }
         int flags = 0;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags = PendingIntent.FLAG_IMMUTABLE;
         }
-        Intent foregroundIntent = new Intent(this, RcdService.class);
+        Intent foregroundIntent = new Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity.class);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags);
 
         // build job statistics
@@ -116,6 +124,29 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
         if (running > 0) {
             builder.setOngoing(true).setProgress(100, 25, true);
+            synchronized (stateLock) {
+                if (shutdown) {
+                    return;
+                }
+                if (activeTransferLocks == null) {
+                    activeTransferLocks = TransferLocks.acquire(this, "rcd");
+                }
+            }
+        } else {
+            TransferLocks locksToRelease;
+            synchronized (stateLock) {
+                locksToRelease = activeTransferLocks;
+                activeTransferLocks = null;
+                if (shutdown) {
+                    if (locksToRelease != null) {
+                        locksToRelease.release();
+                    }
+                    return;
+                }
+            }
+            if (locksToRelease != null) {
+                locksToRelease.release();
+            }
         }
 
         NotificationUtils.createNotification(this, PERSISTENT_NOTIFICATION_ID, builder.build());
@@ -153,29 +184,44 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         super.onCreate();
         initNanosTimestamp = System.nanoTime();
         FLog.d(TAG, "onCreate: service is being created");
-        shutdown = false;
+        synchronized (stateLock) {
+            shutdown = false;
+        }
         notificationManager = NotificationManagerCompat.from(getApplicationContext());
         setNotificationChannel();
+        activeInstance = this;
     }
 
     // Called when service is startService()-ed
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         FLog.d(TAG, "onStartCommand: service onStart()");
-        shutdown = false;
-        if (intent != null && ACTION_STOP_FOREGROUND.equals(intent.getAction())) {
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP_FOREGROUND.equals(intent.getAction())) {
             FLog.d(TAG, "Removing foreground service");
             shutdown();
             stopForeground(true);
             stopSelf();
         } else {
+            synchronized (stateLock) {
+                shutdown = false;
+            }
             showNotification();
         }
-        return super.onStartCommand(intent, flags, startId);
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        FLog.w(TAG, "onTimeout(startId=%d, fgsType=%d): stopping foreground service", startId, fgsType);
+        requestStop();
     }
 
     private void showNotification() {
-        Intent foregroundIntent = new Intent(this, RcdService.class);
+        Intent foregroundIntent = new Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity.class);
         foregroundIntent.setAction(ACTION_START_FOREGROUND);
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, FlagsUtil.Companion.getFlagImmutable());
 
@@ -194,15 +240,25 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         }
     }
 
+    void requestStop() {
+        FLog.d(TAG, "Removing foreground service");
+        shutdown();
+        stopForeground(true);
+        stopSelf();
+    }
+
     @Override
     public void onDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
         super.onDestroy();
         shutdown();
     }
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        FLog.v(TAG, "onTaskRemoved(%s)", rootIntent.toString());
+        FLog.v(TAG, "onTaskRemoved(%s)", String.valueOf(rootIntent));
         super.onTaskRemoved(rootIntent);
     }
 
@@ -222,10 +278,12 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
      */
     @Override
     public void onTrimMemory(int level) {
-        if (shutdown) {
-            // Service is already in cached state, will be reaped completely if
-            // the system really needs memory.
-            return;
+        synchronized (stateLock) {
+            if (shutdown) {
+                // Service is already in cached state, will be reaped completely if
+                // the system really needs memory.
+                return;
+            }
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             long currentNanos = System.nanoTime();
@@ -262,23 +320,40 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
     }
 
     private void shutdownIfPossible() {
-        if (null != rcloneRcd) {
-            if (!rcloneRcd.hasPendingJobs()) {
-                FLog.d(TAG, "No running jobs, killing service");
-                shutdown();
-                stopForeground(true);
-                stopSelf();
+        boolean shouldStop = false;
+        synchronized (onlineLock) {
+            if (null != rcloneRcd && !rcloneRcd.hasPendingJobs()) {
+                shouldStop = true;
             }
+        }
+        if (shouldStop) {
+            FLog.d(TAG, "No running jobs, killing service");
+            shutdown();
+            stopForeground(true);
+            stopSelf();
         }
     }
 
     private void shutdown() {
         FLog.d(TAG, "Service shutting down");
-        if (null != rcloneRcd) {
-            rcloneRcd.stopRcd();
-            rcloneRcd = null;
+        TransferLocks locksToRelease;
+        synchronized (stateLock) {
+            shutdown = true;
+            locksToRelease = activeTransferLocks;
+            activeTransferLocks = null;
         }
-        shutdown = true;
+        if (locksToRelease != null) {
+            locksToRelease.release();
+        }
+        RcloneRcd rcdToStop;
+        synchronized (onlineLock) {
+            rcdToStop = rcloneRcd;
+            rcloneRcd = null;
+            available = false;
+        }
+        if (null != rcdToStop) {
+            rcdToStop.stopRcd();
+        }
     }
 
     /**
@@ -286,7 +361,9 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
      * @return
      */
     public boolean isShutdown() {
-        return shutdown;
+        synchronized (stateLock) {
+            return shutdown;
+        }
     }
 
     private PendingIntent stopServiceIntent() {
@@ -301,37 +378,46 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
 
     public boolean waitOnline(long timeout) {
         long retries = timeout / 150;
+        boolean online = false;
         while (retries > 0) {
-            synchronized (available) {
-                try {
-                    rcloneRcd.isOnline();
-                } catch (NullPointerException | RcloneRcd.RcdIOException e) {
+            synchronized (onlineLock) {
+                if (null == rcloneRcd) {
                     FLog.v(TAG, "rcd not yet online");
+                } else {
                     try {
-                        available.wait(150);
-                    } catch (InterruptedException ignored) {
+                        rcloneRcd.isOnline();
+                        online = true;
+                    } catch (RcloneRcd.RcdIOException e) {
+                        FLog.v(TAG, "rcd not yet online");
                     }
-                    retries--;
-                    continue;
                 }
-                available = true;
-                break;
+                if (online) {
+                    available = true;
+                    break;
+                }
+                try {
+                    onlineLock.wait(150);
+                } catch (InterruptedException ignored) {
+                }
+                retries--;
             }
         }
-        return available;
+        return online;
     }
 
     public RcloneRcd getLocalRcd() {
-        if (null == rcloneRcd || !rcloneRcd.isAlive()) {
-            FLog.d(TAG, "Creating rcd process");
-            rcloneRcd = new RcloneRcd(getApplicationContext(), this);
-            rcloneRcd.startRcd();
-        } else if (rcloneRcd.hasCrashed()) {
-            FLog.d(TAG, "Reviving rclone");
-            rcloneRcd = new RcloneRcd(getApplicationContext(), this);
-            rcloneRcd.startRcd();
+        synchronized (onlineLock) {
+            if (null == rcloneRcd || !rcloneRcd.isAlive()) {
+                FLog.d(TAG, "Creating rcd process");
+                rcloneRcd = new RcloneRcd(getApplicationContext(), this);
+                rcloneRcd.startRcd();
+            } else if (rcloneRcd.hasCrashed()) {
+                FLog.d(TAG, "Reviving rclone");
+                rcloneRcd = new RcloneRcd(getApplicationContext(), this);
+                rcloneRcd.startRcd();
+            }
+            return rcloneRcd;
         }
-        return rcloneRcd;
     }
 
     private void setNotificationChannel() {
@@ -350,16 +436,19 @@ public class RcdService extends Service implements RcloneRcd.JobsUpdateHandler {
         @Override
         public void onReceive(Context context, Intent intent) {
             FLog.d(TAG, "Broadcast received");
-            if (null == intent.getAction()) {
+            if (intent == null || null == intent.getAction()) {
                 FLog.w(TAG, "Empty action received, something has gone wrong");
                 return;
             }
             switch (intent.getAction()) {
                 case ACTION_STOP_ALL:
                     FLog.d(TAG, "Requesting shutdown of RcdService");
-                    Intent stopIntent = new Intent(context, RcdService.class);
-                    stopIntent.setAction(ACTION_STOP_FOREGROUND);
-                    context.startService(stopIntent);
+                    RcdService service = activeInstance;
+                    if (service != null) {
+                        service.requestStop();
+                    } else {
+                        context.stopService(new Intent(context, RcdService.class));
+                    }
                     break;
                 case ACTION_PAUSE:
                     FLog.w(TAG, "Pause not implemented");

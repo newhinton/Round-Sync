@@ -15,7 +15,10 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.AsyncTask;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Base64;
@@ -31,10 +34,12 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
-import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
@@ -61,6 +66,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Stack;
 
@@ -82,21 +88,31 @@ import ca.pkay.rcloneexplorer.Items.FileItem;
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject;
 import ca.pkay.rcloneexplorer.Items.Task;
+import ca.pkay.rcloneexplorer.ProcessRegistry;
 import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter;
 import ca.pkay.rcloneexplorer.Services.StreamingService;
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService;
+import ca.pkay.rcloneexplorer.notifications.support.StatusObject;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.LargeParcel;
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;
 import de.felixnuesse.ui.BreadcrumbView;
-import es.dmoral.toasty.Toasty;
+import de.schuelken.cloudbridge.cache.CacheManager;
+import de.schuelken.cloudbridge.install.ApkInstallHelper;
+import de.schuelken.cloudbridge.search.SearchEngine;
+import de.schuelken.cloudbridge.search.SearchFilter;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.snackbar.Snackbar;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 import java9.util.stream.Collectors;
 import java9.util.stream.StreamSupport;
-import jp.wasabeef.recyclerview.animators.LandingAnimator;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -113,6 +129,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     public static final int STREAMING_INTENT_RESULT = 468;
     private static final String TAG = "FileExplorerFragment";
     private static final String ARG_REMOTE = "remote_param";
+    private static final String ARG_INITIAL_PATH = "initial_path_param";
+    private static final String OPEN_SMB_SHARE_DIALOG = "open SMB share";
     private static final String SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order";
     private static final int FILE_PICKER_UPLOAD_RESULT = 186;
     private static final int FILE_PICKER_DOWNLOAD_RESULT = 204;
@@ -121,6 +139,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private final String SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT";
     private final String SAVED_SEARCH_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE";
     private final String SAVED_SEARCH_STRING = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING";
+    private final String SAVED_SEARCH_SCOPE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_SCOPE";
+    private final String SAVED_SEARCH_FILTER_TYPE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_FILTER_TYPE";
+    private final String SAVED_SEARCH_FILTER_MIN_SIZE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_FILTER_MIN_SIZE";
+    private final String SAVED_SEARCH_FILTER_MAX_AGE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_FILTER_MAX_AGE";
     private final String SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM";
     private final String SAVED_SELECTED_ITEMS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS";
     private final String SAVED_IS_IN_MOVE_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE";
@@ -129,6 +151,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private final String SAVED_MOVE_START_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH";
     private final String SAVED_SYNC_DIRECTION = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION";
     private final String SAVED_SYNC_REMOTE_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH";
+    private final String SAVED_SYNC_TARGET_REMOTE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_TARGET_REMOTE";
     private String originalToolbarTitle;
     private Stack<String> pathStack;
     private Map<String, Integer> directoryPosition;
@@ -161,6 +184,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private Boolean isSearchMode;
     private String searchString;
     private String syncRemotePath;
+    private RemoteItem syncTargetRemote;
     private int syncDirection;
     private boolean is720dp;
     private boolean showThumbnails;
@@ -171,7 +195,36 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private String thumbnailServerAuth;
     private int thumbnailServerPort;
     private boolean wrapFilenames;
+    private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefChangeListener;
+    private TextWatcher searchTextWatcher;
+    private static final OkHttpClient STREAM_HTTP_CLIENT = new OkHttpClient.Builder().build();
+
+    private enum SearchScope { FOLDER, RECURSIVE, INDEXED }
+    private SearchScope searchScope = SearchScope.FOLDER;
+    private SearchFilter currentSearchFilter = new SearchFilter(SearchFilter.TypeFilter.ALL, 0L, 0L);
+    private View searchFiltersBar;
+    private View searchStatusBar;
+    private android.widget.TextView searchStatusText;
+    private final Handler searchDebounceHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingSearchRunnable;
+    private final ExecutorService searchExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicReference<Process> recursiveSearchProcess = new AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicLong searchGeneration = new java.util.concurrent.atomic.AtomicLong(0L);
+    private File pendingApkInstallFile;
+    private String pendingApkRemoteLabel;
+    private final ActivityResultLauncher<Intent> installPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (pendingApkInstallFile != null && context != null) {
+                    File file = pendingApkInstallFile;
+                    String label = pendingApkRemoteLabel;
+                    pendingApkInstallFile = null;
+                    pendingApkRemoteLabel = null;
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.getPackageManager().canRequestPackageInstalls()) {
+                        ApkInstallHelper.confirmAndInstallApk(context, file, label);
+                    }
+                }
+            });
 
     /**
      * Mandatory empty constructor for the fragment manager to instantiate the
@@ -182,9 +235,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     @SuppressWarnings("unused")
     public static FileExplorerFragment newInstance(RemoteItem remoteItem) {
+        return newInstance(remoteItem, null);
+    }
+
+    public static FileExplorerFragment newInstance(RemoteItem remoteItem, @Nullable String initialPath) {
         FileExplorerFragment fragment = new FileExplorerFragment();
         Bundle args = new Bundle();
         args.putParcelable(ARG_REMOTE, remoteItem);
+        if (initialPath != null && !initialPath.isEmpty()) {
+            args.putString(ARG_INITIAL_PATH, initialPath);
+        }
         fragment.setArguments(args);
         return fragment;
     }
@@ -212,8 +272,20 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         String path;
         if (savedInstanceState == null) {
-            path = "//" + remoteName;
-            directoryObject.setPath(path);
+            String initialPath = getArguments().getString(ARG_INITIAL_PATH);
+            if (initialPath != null && !initialPath.equals("//" + remoteName)) {
+                initialPath = initialPath.replaceAll("^/+|/+$", "");
+            } else {
+                initialPath = null;
+            }
+            if (initialPath != null && !initialPath.isEmpty()) {
+                path = initialPath;
+                directoryObject.setPath(path);
+                buildStackFromPath(path);
+            } else {
+                path = "//" + remoteName;
+                directoryObject.setPath(path);
+            }
         } else {
             path = savedInstanceState.getString(SAVED_PATH);
             if (path == null) {
@@ -227,14 +299,14 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 directoryObject.setContent(savedContent);
             }
 
-            buildStackFromPath(remoteName, path);
+            buildStackFromPath(path);
             renameItem = savedInstanceState.getParcelable(SAVED_RENAME_ITEM);
         }
 
         originalToolbarTitle = ((FragmentActivity) context).getTitle().toString();
         setTitle();
 
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
+        sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
         sortOrder = sharedPreferences.getInt(SHARED_PREFS_SORT_ORDER, SortDialog.ALPHA_ASCENDING);
         showThumbnails = sharedPreferences.getBoolean(getString(R.string.pref_key_show_thumbnails), false);
         isDarkTheme = ActivityHelper.isDarkTheme(this.getActivity());
@@ -267,11 +339,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             startAtRoot = savedInstanceState.getBoolean(SAVED_START_AT_BOOT);
         }
 
-        if (showThumbnails) {
-            initializeThumbnailParams();
-            startThumbnailService();
-        }
-
         swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl);
         swipeRefreshLayout.setOnRefreshListener(this);
 
@@ -279,7 +346,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         RecyclerView recyclerView = view.findViewById(R.id.file_explorer_list);
         recyclerViewLinearLayoutManager = new LinearLayoutManager(context);
-        recyclerView.setItemAnimator(new LandingAnimator());
         recyclerView.setLayoutManager(recyclerViewLinearLayoutManager);
         View emptyFolderView = view.findViewById(R.id.empty_folder_view);
         View noSearchResultsView = view.findViewById(R.id.no_search_results_view);
@@ -324,11 +390,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         breadcrumbView = ((FragmentActivity) context).findViewById(R.id.breadcrumb_view);
         breadcrumbView.setOnClickListener(this);
         breadcrumbView.setVisibility(View.VISIBLE);
+        breadcrumbView.clearCrumbs();
         breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
-        if (savedInstanceState != null) {
-            if (!directoryObject.getCurrentPath().equals("//" + remoteName)) {
-                breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
-            }
+        if (!directoryObject.getCurrentPath().equals("//" + remoteName)) {
+            breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
         }
 
         searchBar = ((FragmentActivity) context).findViewById(R.id.search_bar);
@@ -345,9 +410,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 searchDirContent("");
                 searchField.setText("");
                 InputMethodManager keyboard = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-                keyboard.hideSoftInputFromWindow(getActivity().getCurrentFocus().getWindowToken(), InputMethodManager.HIDE_IMPLICIT_ONLY);
+                if (keyboard != null && getActivity().getCurrentFocus() != null) {
+                    keyboard.hideSoftInputFromWindow(getActivity().getCurrentFocus().getWindowToken(), InputMethodManager.HIDE_IMPLICIT_ONLY);
+                }
             }
         });
+        setupSearchFiltersUi();
 
         if (view.findViewById(R.id.background) != null) {
             view.findViewById(R.id.background).setOnClickListener(v -> onClickOutsideOfView());
@@ -356,8 +424,88 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         setBottomBarClickListeners(view);
 
         if (savedInstanceState != null && savedInstanceState.getBoolean(SAVED_SEARCH_MODE, false)) {
-            searchString = savedInstanceState.getString(SAVED_SEARCH_STRING);
+            String savedScopeName = savedInstanceState.getString(SAVED_SEARCH_SCOPE);
+            if (savedScopeName != null) {
+                try {
+                    searchScope = SearchScope.valueOf(savedScopeName);
+                } catch (IllegalArgumentException ignored) {
+                    searchScope = SearchScope.FOLDER;
+                }
+            }
+            String savedTypeName = savedInstanceState.getString(SAVED_SEARCH_FILTER_TYPE);
+            SearchFilter.TypeFilter savedType = SearchFilter.TypeFilter.ALL;
+            if (savedTypeName != null) {
+                try {
+                    savedType = SearchFilter.TypeFilter.valueOf(savedTypeName);
+                } catch (IllegalArgumentException ignored) {
+                    savedType = SearchFilter.TypeFilter.ALL;
+                }
+            }
+            long savedMinSize = savedInstanceState.getLong(SAVED_SEARCH_FILTER_MIN_SIZE, 0L);
+            long savedMaxAge = savedInstanceState.getLong(SAVED_SEARCH_FILTER_MAX_AGE, 0L);
+            currentSearchFilter = new SearchFilter(savedType, savedMinSize, savedMaxAge);
+            searchString = savedInstanceState.getString(SAVED_SEARCH_STRING, "");
             searchClicked();
+            FragmentActivity act = getActivity();
+            if (act != null) {
+                ChipGroup scopeGroup = act.findViewById(R.id.search_scope_group);
+                if (scopeGroup != null) {
+                    if (searchScope == SearchScope.RECURSIVE) {
+                        scopeGroup.check(R.id.chip_scope_recursive);
+                    } else if (searchScope == SearchScope.INDEXED) {
+                        scopeGroup.check(R.id.chip_scope_indexed);
+                    }
+                }
+                Chip typeChip = act.findViewById(R.id.chip_filter_type);
+                if (typeChip != null) {
+                    int[] typeLabels = {
+                            R.string.search_filter_all, R.string.search_filter_images, R.string.search_filter_video,
+                            R.string.search_filter_audio, R.string.search_filter_docs, R.string.search_filter_archives,
+                            R.string.search_filter_apk, R.string.search_filter_folders
+                    };
+                    int typeOrd = currentSearchFilter.getType().ordinal();
+                    if (typeOrd >= 0 && typeOrd < typeLabels.length) {
+                        typeChip.setText(typeLabels[typeOrd]);
+                    }
+                    typeChip.setChecked(currentSearchFilter.getType() != SearchFilter.TypeFilter.ALL);
+                }
+                Chip sizeChip = act.findViewById(R.id.chip_filter_size);
+                if (sizeChip != null) {
+                    long minSize = currentSearchFilter.getMinSizeBytes();
+                    if (minSize >= 100L * 1024L * 1024L) {
+                        sizeChip.setText(R.string.search_filter_size_gt_100mb);
+                    } else if (minSize >= 10L * 1024L * 1024L) {
+                        sizeChip.setText(R.string.search_filter_size_gt_10mb);
+                    } else if (minSize >= 1024L * 1024L) {
+                        sizeChip.setText(R.string.search_filter_size_gt_1mb);
+                    } else {
+                        sizeChip.setText(R.string.search_filter_size_any);
+                    }
+                    sizeChip.setChecked(minSize > 0L);
+                }
+                Chip dateChip = act.findViewById(R.id.chip_filter_date);
+                if (dateChip != null) {
+                    long day = 24L * 60L * 60L * 1000L;
+                    long maxAge = currentSearchFilter.getMaxAgeMs();
+                    if (maxAge > 0L && maxAge <= 7L * day) {
+                        dateChip.setText(R.string.search_filter_date_7d);
+                    } else if (maxAge > 0L && maxAge <= 30L * day) {
+                        dateChip.setText(R.string.search_filter_date_30d);
+                    } else if (maxAge > 0L) {
+                        dateChip.setText(R.string.search_filter_date_1y);
+                    } else {
+                        dateChip.setText(R.string.search_filter_date_any);
+                    }
+                    dateChip.setChecked(maxAge > 0L);
+                }
+            }
+            if (searchBar != null) {
+                EditText searchField = searchBar.findViewById(R.id.search_field);
+                if (searchField != null && searchString != null) {
+                    searchField.setText(searchString);
+                    searchField.setSelection(searchString.length());
+                }
+            }
         }
 
         isRunning = true;
@@ -370,6 +518,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         registerReceivers();
 
         if (showThumbnails) {
+            initializeThumbnailParams();
             startThumbnailService();
         }
 
@@ -395,6 +544,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         outState.putInt(SAVED_SYNC_DIRECTION, syncDirection);
         if (isSearchMode) {
             outState.putString(SAVED_SEARCH_STRING, searchString);
+            outState.putString(SAVED_SEARCH_SCOPE, searchScope.name());
+            outState.putString(SAVED_SEARCH_FILTER_TYPE, currentSearchFilter.getType().name());
+            outState.putLong(SAVED_SEARCH_FILTER_MIN_SIZE, currentSearchFilter.getMinSizeBytes());
+            outState.putLong(SAVED_SEARCH_FILTER_MAX_AGE, currentSearchFilter.getMaxAgeMs());
         }
         if (recyclerViewAdapter.isInSelectMode()) {
             outState.putParcelableArrayList(SAVED_SELECTED_ITEMS, new ArrayList<>(recyclerViewAdapter.getSelectedItems()));
@@ -411,6 +564,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         }
         if (syncRemotePath != null) {
             outState.putString(SAVED_SYNC_REMOTE_PATH, syncRemotePath);
+        }
+        if (syncTargetRemote != null) {
+            outState.putParcelable(SAVED_SYNC_TARGET_REMOTE, syncTargetRemote);
         }
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
             outState.remove(SAVED_CONTENT);
@@ -447,6 +603,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         moveStartPath = savedInstanceState.getString(SAVED_MOVE_START_PATH);
         syncDirection = savedInstanceState.getInt(SAVED_SYNC_DIRECTION, -1);
         syncRemotePath = savedInstanceState.getString(SAVED_SYNC_REMOTE_PATH);
+        syncTargetRemote = savedInstanceState.getParcelable(SAVED_SYNC_TARGET_REMOTE);
     }
 
     private void setFabBehaviour(boolean enableSnackBarBehaviour) {
@@ -471,13 +628,20 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         ((FragmentActivity) context).setTitle(title);
     }
 
-    private void buildStackFromPath(String remote, String path) {
-        String root = "//" + remote;
+    private void buildStackFromPath(String path) {
+        String root = "//" + remoteName;
         if (root.equals(path)) {
             return;
         }
         pathStack.clear();
-        pathStack.push(root);
+        String initialPath = requireArguments().getString(ARG_INITIAL_PATH);
+        boolean openedAtSmbShare = remote.isDirectSmb() && initialPath != null
+                && !initialPath.contains("/")
+                && (path.equals(initialPath) || path.startsWith(initialPath + "/"));
+        // The activity's fragment stack already holds the previous screen for a direct share entry.
+        if (!openedAtSmbShare) {
+            pathStack.push(root);
+        }
 
         int index = 0;
 
@@ -542,14 +706,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (requestCode == FILE_PICKER_UPLOAD_RESULT && resultCode == FragmentActivity.RESULT_OK) {
             @SuppressWarnings("unchecked")
             ArrayList<File> result = (ArrayList<File>) data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT);
-            ArrayList<String> uploadList = new ArrayList<>();
-            for (File file : result) {
-                uploadList.add(file.getPath());
-            }
-
-            for (String uploadFile : uploadList) {
-                EphemeralTaskManager.Companion.queueUpload(this.context, remote, uploadFile, directoryObject.getCurrentPath());
-            }
+            EphemeralTaskManager.Companion.queueUploads(context, remote, result, directoryObject.getCurrentPath());
         } else if (requestCode == FILE_PICKER_DOWNLOAD_RESULT) {
             if (resultCode != FragmentActivity.RESULT_OK) {
                 downloadList.clear();
@@ -558,15 +715,17 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             String selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT);
             recyclerViewAdapter.cancelSelection();
 
-            for (FileItem downloadItem : downloadList) {
-                EphemeralTaskManager.Companion.queueDownload(this.context, remote, downloadItem, selectedPath);
+            for (Map.Entry<RemoteItem, List<FileItem>> entry : groupItemsByRemote(downloadList).entrySet()) {
+                EphemeralTaskManager.Companion.queueDownloads(context, entry.getKey(), entry.getValue(), selectedPath);
             }
             downloadList.clear();
         } else if (requestCode == FILE_PICKER_SYNC_RESULT && resultCode == FragmentActivity.RESULT_OK) {
             String path = data.getStringExtra(FilePicker.FILE_PICKER_RESULT);
+            RemoteItem targetRemote = syncTargetRemote != null ? syncTargetRemote : remote;
+            syncTargetRemote = null;
 
             Task ephemeralTask = new Task(-1);
-            ephemeralTask.setRemoteId(remote.getName());
+            ephemeralTask.setRemoteId(targetRemote.getName());
             ephemeralTask.setLocalPath(path);
             ephemeralTask.setDirection(syncDirection);
             ephemeralTask.setRemotePath(syncRemotePath);
@@ -591,11 +750,13 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (!remote.hasTrashCan()) {
             menu.findItem(R.id.action_empty_trash).setVisible(false);
         }
-        if (!remote.hasLinkSupport()) {
+        Boolean cachedLinkSupport = CacheManager.getInstance(context).getPublicLinkSupport(remote.getName());
+        if (!remote.hasLinkSupport() || Boolean.FALSE.equals(cachedLinkSupport)) {
             menu.findItem(R.id.action_link).setVisible(false);
         }
-        if (!remote.isRemoteType(RemoteItem.SFTP)) {
-            menu.findItem(R.id.action_go_to).setVisible(false);
+        menuGoTo.setVisible(remote.isRemoteType(RemoteItem.SFTP) || remote.isDirectSmb());
+        if (remote.isDirectSmb()) {
+            menuGoTo.setTitle(R.string.smb_open_share);
         }
         if (!remote.hasSyncSupport()) {
             menu.findItem(R.id.action_sync).setVisible(false);
@@ -623,7 +784,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (remote.hasTrashCan()) {
             menuEmptyTrash.setVisible(setVisible);
         }
-        if (remote.isRemoteType(RemoteItem.SFTP)) {
+        if (remote.isRemoteType(RemoteItem.SFTP) || remote.isDirectSmb()) {
             menuGoTo.setVisible(setVisible);
         }
     }
@@ -649,10 +810,14 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 new LinkTask().execute(directoryObject.getCurrentPath());
                 return true;
             case R.id.action_sync:
-                showSyncDialog(directoryObject.getCurrentPath());
+                showSyncDialog(remote, directoryObject.getCurrentPath());
                 return true;
             case R.id.action_go_to:
-                showSFTPgoToDialog();
+                if (remote.isDirectSmb()) {
+                    showOpenSmbShareDialog();
+                } else {
+                    showSFTPgoToDialog();
+                }
                 return true;
             case android.R.id.home:
                 if (isInMoveMode) {
@@ -675,7 +840,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     // serve callback
     @Override
-    public void onServeOptionsSelected(int protocol, boolean allowRemoteAccess, String user, String password) {
+    public void onServeOptionsSelected(int protocol, boolean allowRemoteAccess, boolean allowWriteAccess, String user, String password) {
         // GH-87: Release old stream
         context.stopService(new Intent(context, StreamingService.class));
 
@@ -684,6 +849,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         intent.putExtra(StreamingService.REMOTE_ARG, remote);
         intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true);
         intent.putExtra(StreamingService.ALLOW_REMOTE_ACCESS, allowRemoteAccess);
+        intent.putExtra(StreamingService.ALLOW_WRITE, allowWriteAccess);
         intent.putExtra(StreamingService.AUTHENTICATION_USERNAME, user);
         intent.putExtra(StreamingService.AUTHENTICATION_PASSWORD, password);
 
@@ -707,11 +873,21 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     }
 
     private void emptyTrash() {
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
         builder.setMessage(R.string.empty_trash_confirmation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.ok, (dialog, which) -> new EmptyTrashTask().execute())
                 .show();
+    }
+
+    private void showOpenSmbShareDialog() {
+        new InputDialog()
+                .setTitle(R.string.smb_open_share)
+                .setHint(R.string.smb_share_name)
+                .setPositiveButton(R.string.okay_confirmation)
+                .setNegativeButton(R.string.cancel)
+                .setTag(OPEN_SMB_SHARE_DIALOG)
+                .show(getChildFragmentManager(), OPEN_SMB_SHARE_DIALOG);
     }
 
     private void showSFTPgoToDialog() {
@@ -748,40 +924,207 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         byte[] values = new byte[16];
         random.nextBytes(values);
         thumbnailServerAuth = Base64.encodeToString(values, Base64.NO_PADDING | Base64.NO_WRAP | Base64.URL_SAFE);
-        thumbnailServerPort = allocatePort(29179, true);
+        thumbnailServerPort = allocatePort(0, false);
     }
 
     private static int allocatePort(int port, boolean allocateFallback) {
-        try (ServerSocket serverSocket = new ServerSocket(port)) {
+        try (ServerSocket serverSocket = new ServerSocket(port, 1, java.net.InetAddress.getLoopbackAddress())) {
             serverSocket.setReuseAddress(true);
             return serverSocket.getLocalPort();
         } catch (IOException e) {
-            if (allocateFallback) {
+            if (allocateFallback && port != 0) {
                 return allocatePort(0, false);
             }
         }
         throw new IllegalStateException("No port available");
     }
 
+    private void setupSearchFiltersUi() {
+        FragmentActivity activity = getActivity();
+        if (activity == null) return;
+        searchFiltersBar = activity.findViewById(R.id.search_filters_bar);
+        searchStatusBar = activity.findViewById(R.id.search_status_bar);
+        searchStatusText = activity.findViewById(R.id.search_status_text);
+        View cancelBtn = activity.findViewById(R.id.search_cancel_btn);
+        if (cancelBtn != null) {
+            cancelBtn.setOnClickListener(v -> cancelActiveSearch());
+        }
+        ChipGroup scopeGroup = activity.findViewById(R.id.search_scope_group);
+        if (scopeGroup != null) {
+            scopeGroup.setOnCheckedStateChangeListener((group, checkedIds) -> {
+                if (checkedIds.isEmpty()) return;
+                int id = checkedIds.get(0);
+                if (id == R.id.chip_scope_recursive) {
+                    searchScope = SearchScope.RECURSIVE;
+                } else if (id == R.id.chip_scope_indexed) {
+                    searchScope = SearchScope.INDEXED;
+                    if (CacheManager.getInstance(context).getTier3EnabledRemotes().isEmpty()) {
+                        Toast.makeText(context, R.string.search_indexed_enable_hint, Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    searchScope = SearchScope.FOLDER;
+                }
+                searchDirContent(searchString != null ? searchString : "");
+            });
+        }
+
+        Chip typeChip = activity.findViewById(R.id.chip_filter_type);
+        if (typeChip != null) {
+            typeChip.setOnClickListener(v -> showTypeFilterMenu(typeChip));
+        }
+        Chip sizeChip = activity.findViewById(R.id.chip_filter_size);
+        if (sizeChip != null) {
+            sizeChip.setOnClickListener(v -> showSizeFilterMenu(sizeChip));
+        }
+        Chip dateChip = activity.findViewById(R.id.chip_filter_date);
+        if (dateChip != null) {
+            dateChip.setOnClickListener(v -> showDateFilterMenu(dateChip));
+        }
+    }
+
+    private void showTypeFilterMenu(Chip anchor) {
+        PopupMenu menu = new PopupMenu(context, anchor);
+        SearchFilter.TypeFilter[] values = SearchFilter.TypeFilter.values();
+        int[] labels = {
+                R.string.search_filter_all, R.string.search_filter_images, R.string.search_filter_video,
+                R.string.search_filter_audio, R.string.search_filter_docs, R.string.search_filter_archives,
+                R.string.search_filter_apk, R.string.search_filter_folders
+        };
+        for (int i = 0; i < values.length; i++) {
+            menu.getMenu().add(0, i, i, labels[i]);
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            SearchFilter.TypeFilter chosen = values[item.getItemId()];
+            currentSearchFilter = new SearchFilter(chosen, currentSearchFilter.getMinSizeBytes(), currentSearchFilter.getMaxAgeMs());
+            anchor.setText(labels[item.getItemId()]);
+            anchor.setChecked(chosen != SearchFilter.TypeFilter.ALL);
+            searchDirContent(searchString != null ? searchString : "");
+            return true;
+        });
+        menu.show();
+    }
+
+    private void showSizeFilterMenu(Chip anchor) {
+        PopupMenu menu = new PopupMenu(context, anchor);
+        long[] sizes = {0L, 1024L * 1024L, 10L * 1024L * 1024L, 100L * 1024L * 1024L};
+        int[] labels = {
+                R.string.search_filter_size_any, R.string.search_filter_size_gt_1mb,
+                R.string.search_filter_size_gt_10mb, R.string.search_filter_size_gt_100mb
+        };
+        for (int i = 0; i < sizes.length; i++) {
+            menu.getMenu().add(0, i, i, labels[i]);
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            long minSize = sizes[item.getItemId()];
+            currentSearchFilter = new SearchFilter(currentSearchFilter.getType(), minSize, currentSearchFilter.getMaxAgeMs());
+            anchor.setText(labels[item.getItemId()]);
+            anchor.setChecked(minSize > 0L);
+            searchDirContent(searchString != null ? searchString : "");
+            return true;
+        });
+        menu.show();
+    }
+
+    private void showDateFilterMenu(Chip anchor) {
+        PopupMenu menu = new PopupMenu(context, anchor);
+        long day = 24L * 60L * 60L * 1000L;
+        long[] ages = {0L, 7L * day, 30L * day, 365L * day};
+        int[] labels = {
+                R.string.search_filter_date_any, R.string.search_filter_date_7d,
+                R.string.search_filter_date_30d, R.string.search_filter_date_1y
+        };
+        for (int i = 0; i < ages.length; i++) {
+            menu.getMenu().add(0, i, i, labels[i]);
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            long maxAge = ages[item.getItemId()];
+            currentSearchFilter = new SearchFilter(currentSearchFilter.getType(), currentSearchFilter.getMinSizeBytes(), maxAge);
+            anchor.setText(labels[item.getItemId()]);
+            anchor.setChecked(maxAge > 0L);
+            searchDirContent(searchString != null ? searchString : "");
+            return true;
+        });
+        menu.show();
+    }
+
+    private void cancelActiveSearch() {
+        searchGeneration.incrementAndGet();
+        if (pendingSearchRunnable != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
+        }
+        Process proc = recursiveSearchProcess.getAndSet(null);
+        if (proc != null) {
+            proc.destroy();
+        }
+        if (searchStatusBar != null) {
+            searchStatusBar.setVisibility(View.GONE);
+        }
+    }
+
     private void searchClicked() {
-        InputMethodManager keyboard = (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
+        FragmentActivity activity = getActivity();
+        if (activity == null || searchBar == null || searchButton == null) return;
+        InputMethodManager keyboard = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
 
         if (isSearchMode) {
-            searchBar.setVisibility(View.INVISIBLE);
+            cancelActiveSearch();
+            searchBar.setVisibility(View.GONE);
+            if (searchFiltersBar != null) {
+                searchFiltersBar.setVisibility(View.GONE);
+            }
             searchButton.setVisibility(View.VISIBLE);
-            searchDirContent("");
-            ((EditText)searchBar.findViewById(R.id.search_field)).setText("");
+            searchScope = SearchScope.FOLDER;
+            currentSearchFilter = new SearchFilter(SearchFilter.TypeFilter.ALL, 0L, 0L);
+            recyclerViewAdapter.setSearchDisplay("", false);
+            searchString = "";
+            ((EditText) searchBar.findViewById(R.id.search_field)).setText("");
             recyclerViewAdapter.setSearchMode(false);
             isSearchMode = false;
+            recyclerViewAdapter.newData(directoryObject.getDirectoryContent());
         } else {
             searchBar.setVisibility(View.VISIBLE);
-            searchButton.setVisibility(View.INVISIBLE);
+            if (searchFiltersBar != null) {
+                searchFiltersBar.setVisibility(View.VISIBLE);
+            }
+            searchButton.setVisibility(View.GONE);
             recyclerViewAdapter.setSearchMode(true);
             isSearchMode = true;
             EditText search = searchBar.findViewById(R.id.search_field);
             search.requestFocus();
-            keyboard.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
+            if (keyboard != null) {
+                keyboard.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
+            }
         }
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        cancelActiveSearch();
+        if (searchBar != null) {
+            if (searchTextWatcher != null) {
+                EditText searchField = searchBar.findViewById(R.id.search_field);
+                if (searchField != null) {
+                    searchField.removeTextChangedListener(searchTextWatcher);
+                }
+                searchTextWatcher = null;
+            }
+            searchBar.setVisibility(View.GONE);
+        }
+        if (searchFiltersBar != null) searchFiltersBar.setVisibility(View.GONE);
+        if (searchStatusBar != null) searchStatusBar.setVisibility(View.GONE);
+        if (searchButton != null) searchButton.setVisibility(View.GONE);
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        if (sharedPreferences != null && prefChangeListener != null) {
+            sharedPreferences.unregisterOnSharedPreferenceChangeListener(prefChangeListener);
+            prefChangeListener = null;
+        }
+        cancelActiveSearch();
+        searchExecutor.shutdownNow();
     }
 
     private void showOpenAsDialog(FileItem fileItem) {
@@ -798,7 +1141,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
      */
     @Override
     public void onClickText(FileItem fileItem) {
-        new DownloadAndOpen(DownloadAndOpen.OPEN_AS_TEXT).execute(fileItem);
+        new DownloadAndOpen(DownloadAndOpen.OPEN_AS_TEXT).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, fileItem);
     }
 
     @Override
@@ -813,14 +1156,53 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     @Override
     public void onClickImage(FileItem fileItem) {
-        new DownloadAndOpen(DownloadAndOpen.OPEN_AS_IMAGE).execute(fileItem);
+        new DownloadAndOpen(DownloadAndOpen.OPEN_AS_IMAGE).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, fileItem);
+    }
+
+    private RemoteItem resolveItemRemote(@Nullable FileItem item) {
+        return (item != null && item.getRemote() != null) ? item.getRemote() : remote;
+    }
+
+    private Map<RemoteItem, List<FileItem>> groupItemsByRemote(List<FileItem> items) {
+        Map<String, RemoteItem> remoteByName = new java.util.LinkedHashMap<>();
+        Map<String, List<FileItem>> itemsByName = new java.util.LinkedHashMap<>();
+        for (FileItem item : items) {
+            RemoteItem target = resolveItemRemote(item);
+            if (target == null) {
+                continue;
+            }
+            String name = target.getName();
+            if (!remoteByName.containsKey(name)) {
+                remoteByName.put(name, target);
+                itemsByName.put(name, new ArrayList<>());
+            }
+            itemsByName.get(name).add(item);
+        }
+        Map<RemoteItem, List<FileItem>> grouped = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, RemoteItem> entry : remoteByName.entrySet()) {
+            grouped.put(entry.getValue(), itemsByName.get(entry.getKey()));
+        }
+        return grouped;
+    }
+
+    private String parentPathForItem(FileItem item, RemoteItem targetRemote) {
+        String itemPath = item != null ? item.getPath() : null;
+        if (itemPath == null || itemPath.isEmpty()) {
+            return "//" + targetRemote.getName();
+        }
+        int lastSlash = itemPath.lastIndexOf('/');
+        if (lastSlash <= 0) {
+            return "//" + targetRemote.getName();
+        }
+        return itemPath.substring(0, lastSlash);
     }
 
     private void showFileProperties(FileItem fileItem) {
+        RemoteItem targetRemote = resolveItemRemote(fileItem);
         FilePropertiesDialog filePropertiesDialog = new FilePropertiesDialog()
                 .setFile(fileItem)
-                .setRemote(remote);
-        if (remote.isCrypt()) {
+                .setRemote(targetRemote);
+        if (targetRemote.isCrypt()) {
             filePropertiesDialog.withHashCalculations(false);
         }
         if (getFragmentManager() != null) {
@@ -846,7 +1228,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         view.findViewById(R.id.select_move).setOnClickListener(v -> moveLocationSelected());
         view.findViewById(R.id.new_folder).setOnClickListener(v -> onCreateNewDirectory());
 
-        ((EditText)searchBar.findViewById(R.id.search_field)).addTextChangedListener(new TextWatcher() {
+        EditText searchField = searchBar.findViewById(R.id.search_field);
+        if (searchTextWatcher != null) {
+            searchField.removeTextChangedListener(searchTextWatcher);
+        }
+        searchTextWatcher = new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
 
@@ -861,35 +1247,157 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             public void afterTextChanged(Editable s) {
 
             }
-        });
+        };
+        searchField.addTextChangedListener(searchTextWatcher);
     }
 
     private void searchDirContent(String search) {
-        List<FileItem> content = directoryObject.getDirectoryContent();
-        List<FileItem> currentShown = recyclerViewAdapter.getCurrentContent();
-        List<FileItem> results = new ArrayList<>();
+        searchString = search != null ? search : "";
+        if (pendingSearchRunnable != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchRunnable);
+        }
 
-        searchString = search;
+        final String querySnapshot = searchString;
+        final SearchScope scopeSnapshot = searchScope;
+        final SearchFilter filterSnapshot = currentSearchFilter;
 
-        if (search.isEmpty()) {
-            if (currentShown.equals(content)) {
-                return;
-            } else {
+        if (scopeSnapshot == SearchScope.FOLDER && querySnapshot.isEmpty() && filterSnapshot.isDefault()) {
+            cancelActiveSearch();
+            recyclerViewAdapter.setSearchDisplay("", false);
+            List<FileItem> content = directoryObject.getDirectoryContent();
+            if (!recyclerViewAdapter.getCurrentContent().equals(content)) {
                 recyclerViewAdapter.newData(content);
             }
-        }
-
-        for (FileItem item : content) {
-            String fileName = item.getName().toLowerCase();
-            if (fileName.contains(search.toLowerCase())) {
-                results.add(item);
-            }
-        }
-
-        if (currentShown.equals(results)) {
             return;
         }
-        recyclerViewAdapter.newData(results);
+
+        final long generation = searchGeneration.incrementAndGet();
+        pendingSearchRunnable = () -> executeSearch(querySnapshot, scopeSnapshot, filterSnapshot, generation);
+        long delayMs = (scopeSnapshot == SearchScope.RECURSIVE) ? 400L : 180L;
+        searchDebounceHandler.postDelayed(pendingSearchRunnable, delayMs);
+    }
+
+    private void executeSearch(String query, SearchScope scope, SearchFilter filter, long generation) {
+        if (!isAdded() || context == null || searchGeneration.get() != generation) return;
+        Process prev = recursiveSearchProcess.getAndSet(null);
+        if (prev != null) {
+            prev.destroy();
+        }
+
+        if (scope == SearchScope.RECURSIVE) {
+            if (searchStatusBar != null && searchStatusText != null) {
+                searchStatusBar.setVisibility(View.VISIBLE);
+                searchStatusText.setText(getString(R.string.search_recursive_running, 0));
+            }
+        } else if (searchStatusBar != null) {
+            searchStatusBar.setVisibility(View.GONE);
+        }
+
+        final Context appCtx = context.getApplicationContext();
+        final List<FileItem> folderSnapshot = new ArrayList<>(directoryObject.getDirectoryContent());
+        final String currentPath = directoryObject.getCurrentPath();
+        final int activeSort = sortOrder;
+
+        searchExecutor.execute(() -> {
+            if (searchGeneration.get() != generation) return;
+            List<FileItem> results;
+            boolean showPath = scope != SearchScope.FOLDER;
+            boolean truncated = false;
+
+            if (scope == SearchScope.INDEXED) {
+                List<RemoteItem> allRemotes = rclone.getRemotes();
+                Map<String, RemoteItem> remoteMap = new HashMap<>();
+                for (RemoteItem r : allRemotes) {
+                    remoteMap.put(r.getName(), r);
+                }
+                results = CacheManager.getInstance(appCtx).searchIndexed(query, remoteMap, filter, 300);
+                if (results.size() >= 300) truncated = true;
+            } else if (scope == SearchScope.RECURSIVE) {
+                if (query.trim().isEmpty() && filter.isDefault()) {
+                    results = folderSnapshot;
+                } else {
+                    int maxItems = 500;
+                    final long searchStartMs = System.currentTimeMillis();
+                    final StatusObject statusHelper = new StatusObject(appCtx);
+                    final String procTitle = appCtx.getString(R.string.search_recursive_process_title, remote.getDisplayName());
+                    List<FileItem> allItems = rclone.getDirectoryContentRecursive(
+                            remote,
+                            currentPath,
+                            startAtRoot,
+                            8,
+                            maxItems,
+                            recursiveSearchProcess,
+                            (itemsFound, bytesFound, entryPath) -> {
+                                Process proc = recursiveSearchProcess.get();
+                                if (proc != null) {
+                                    int pct = itemsFound <= 0
+                                            ? 0
+                                            : Math.min(95, Math.max(1, (int) ((itemsFound * 95.0) / (itemsFound + 300.0))));
+                                    long elapsedMs = Math.max(1000L, System.currentTimeMillis() - searchStartMs);
+                                    int elapsedSec = (int) (elapsedMs / 1000L);
+                                    int itemsPerSec = Math.max(1, (int) ((itemsFound * 1000L) / elapsedMs));
+                                    int etaSec = itemsFound <= 0 ? 0 : Math.max(1, (int) ((elapsedMs * (100 - pct)) / Math.max(pct, 1) / 1000L));
+                                    String etaFormatted = itemsFound <= 0 ? "" : statusHelper.prettyPrintDuration(etaSec);
+                                    String elapsedFormatted = statusHelper.prettyPrintDuration(elapsedSec);
+                                    String contentText = itemsFound <= 0
+                                            ? appCtx.getString(R.string.search_recursive_running, 0)
+                                            : appCtx.getString(R.string.search_recursive_progress_eta, itemsFound, etaFormatted);
+                                    List<String> details = new ArrayList<>();
+                                    details.add(appCtx.getString(R.string.search_index_items_mapped, itemsFound));
+                                    if (itemsFound > 0) {
+                                        details.add(appCtx.getString(R.string.search_index_speed, itemsPerSec));
+                                        details.add(appCtx.getString(R.string.sync_notification_remaining, etaFormatted));
+                                    }
+                                    details.add(appCtx.getString(R.string.sync_notification_elapsed, elapsedFormatted));
+                                    if (entryPath != null && !entryPath.isEmpty()) {
+                                        details.add(appCtx.getString(R.string.search_index_current_path, entryPath));
+                                    }
+                                    ProcessRegistry.updateProgress(
+                                            proc,
+                                            procTitle,
+                                            pct,
+                                            itemsFound > 0,
+                                            contentText,
+                                            etaFormatted,
+                                            itemsFound > 0 ? itemsPerSec + " items/s" : "",
+                                            details
+                                    );
+                                }
+                                searchDebounceHandler.post(() -> {
+                                    if (searchGeneration.get() == generation && isAdded() && isSearchMode && searchStatusText != null) {
+                                        searchStatusText.setText(getString(R.string.search_recursive_running, itemsFound));
+                                    }
+                                });
+                            });
+                    if (allItems == null) {
+                        allItems = Collections.emptyList();
+                    }
+                    if (allItems.size() >= maxItems) truncated = true;
+                    results = SearchEngine.filterItems(allItems, query, filter, true);
+                }
+            } else {
+                results = SearchEngine.filterItems(folderSnapshot, query, filter, false);
+            }
+
+            if (searchGeneration.get() != generation) return;
+            FileComparators.sortFileItems(results, activeSort);
+            final List<FileItem> finalResults = results;
+            final boolean wasTruncated = truncated;
+
+            searchDebounceHandler.post(() -> {
+                if (searchGeneration.get() != generation || !isAdded() || !isSearchMode || recyclerViewAdapter == null) return;
+                if (searchStatusBar != null) {
+                    if (wasTruncated && searchStatusText != null) {
+                        searchStatusBar.setVisibility(View.VISIBLE);
+                        searchStatusText.setText(getString(R.string.search_recursive_truncated, finalResults.size()));
+                    } else {
+                        searchStatusBar.setVisibility(View.GONE);
+                    }
+                }
+                recyclerViewAdapter.setSearchDisplay(query, showPath);
+                recyclerViewAdapter.newData(finalResults);
+            });
+        });
     }
 
     private void cancelMoveClicked() {
@@ -916,12 +1424,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 recyclerViewAdapter.clear();
                 fetchDirectoryTask = new FetchDirectoryContent(true).execute();
             }
-            buildStackFromPath(remoteName, moveStartPath);
+            buildStackFromPath(moveStartPath);
             breadcrumbView.clearCrumbs();
+            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             if (!moveStartPath.equals("//" + remoteName)) {
                 breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
             }
-            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
             moveStartPath = null;
         }
     }
@@ -938,7 +1446,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         isInMoveMode = false;
         showNavDrawerButtonInToolbar();
         if (moveList.size() < 1) {
-            Toasty.error(context, getString(R.string.error_moving_file), Toast.LENGTH_SHORT, true).show();
+            Toast.makeText(context, getString(R.string.error_moving_file), Toast.LENGTH_SHORT).show();
             moveList.clear();
             moveStartPath = null;
             return;
@@ -954,7 +1462,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         for (FileItem moveItem : moveList) {
             EphemeralTaskManager.Companion.queueMove(this.context, remote, directoryObject.getCurrentPath(), moveItem, path2);
         }
-        Toasty.info(context, getString(R.string.moving_info), Toast.LENGTH_SHORT, true).show();
+        Toast.makeText(context, getString(R.string.moving_info), Toast.LENGTH_SHORT).show();
         moveList.clear();
         moveStartPath = null;
     }
@@ -997,46 +1505,13 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     private void sortSelected(int sortById, int sortOrderId) {
         List<FileItem> directoryContent = directoryObject.getDirectoryContent();
-
-        switch (sortById) {
-            case R.id.radio_sort_name:
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, new FileComparators.SortAlphaAscending());
-                    sortOrder = SortDialog.ALPHA_ASCENDING;
-                } else {
-                    Collections.sort(directoryContent, new FileComparators.SortAlphaDescending());
-                    sortOrder = SortDialog.ALPHA_DESCENDING;
-                }
-                break;
-            case R.id.radio_sort_date:
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, new FileComparators.SortModTimeAscending());
-                    sortOrder = SortDialog.MOD_TIME_ASCENDING;
-                } else {
-                    Collections.sort(directoryContent, new FileComparators.SortModTimeDescending());
-                    sortOrder = SortDialog.MOD_TIME_DESCENDING;
-                }
-                break;
-            case R.id.radio_sort_size:
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, new FileComparators.SortSizeAscending());
-                    sortOrder = SortDialog.SIZE_ASCENDING;
-                } else {
-                    Collections.sort(directoryContent, new FileComparators.SortSizeDescending());
-                    sortOrder = SortDialog.SIZE_DESCENDING;
-                }
-                break;
-        }
+        sortOrder = FileComparators.resolveSortOrder(sortById, sortOrderId);
+        FileComparators.sortFileItems(directoryContent, sortOrder);
         directoryObject.setContent(directoryContent);
 
         if (isSearchMode) {
-            List<FileItem> sortedSearch = new ArrayList<>();
-            List<FileItem> searchResult = recyclerViewAdapter.getCurrentContent();
-            for (FileItem item : directoryContent) {
-                if (searchResult.contains(item)) {
-                    sortedSearch.add(item);
-                }
-            }
+            List<FileItem> sortedSearch = new ArrayList<>(recyclerViewAdapter.getCurrentContent());
+            FileComparators.sortFileItems(sortedSearch, sortOrder);
             recyclerViewAdapter.updateSortedData(sortedSearch);
         } else {
             recyclerViewAdapter.updateSortedData(directoryContent);
@@ -1049,32 +1524,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     private void sortDirectory() {
         List<FileItem> directoryContent = directoryObject.getDirectoryContent();
-        switch (sortOrder) {
-            case SortDialog.MOD_TIME_DESCENDING:
-                Collections.sort(directoryContent, new FileComparators.SortModTimeDescending());
-                sortOrder = SortDialog.MOD_TIME_ASCENDING;
-                break;
-            case SortDialog.MOD_TIME_ASCENDING:
-                Collections.sort(directoryContent, new FileComparators.SortModTimeAscending());
-                sortOrder = SortDialog.MOD_TIME_DESCENDING;
-                break;
-            case SortDialog.SIZE_DESCENDING:
-                Collections.sort(directoryContent, new FileComparators.SortSizeDescending());
-                sortOrder = SortDialog.SIZE_ASCENDING;
-                break;
-            case SortDialog.SIZE_ASCENDING:
-                Collections.sort(directoryContent, new FileComparators.SortSizeAscending());
-                sortOrder = SortDialog.SIZE_DESCENDING;
-                break;
-            case SortDialog.ALPHA_ASCENDING:
-                Collections.sort(directoryContent, new FileComparators.SortAlphaAscending());
-                sortOrder = SortDialog.ALPHA_ASCENDING;
-                break;
-            case SortDialog.ALPHA_DESCENDING:
-            default:
-                Collections.sort(directoryContent, new FileComparators.SortAlphaDescending());
-                sortOrder = SortDialog.ALPHA_DESCENDING;
-        }
+        FileComparators.sortFileItems(directoryContent, sortOrder);
         directoryObject.setContent(directoryContent);
     }
 
@@ -1111,12 +1561,14 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         if (fetchDirectoryTask != null) {
             fetchDirectoryTask.cancel(true);
         }
-        breadcrumbView.clearCrumbs();
-        breadcrumbView.setVisibility(View.GONE);
-        searchBar.setVisibility(View.INVISIBLE);
+        if (breadcrumbView != null) {
+            breadcrumbView.hideFor(this);
+        }
+        if (searchBar != null) {
+            searchBar.setVisibility(View.GONE);
+        }
         ((FragmentActivity) context).setTitle(originalToolbarTitle);
         showNavDrawerButtonInToolbar();
-        prefChangeListener = null;
         isRunning = false;
         context = null;
     }
@@ -1181,16 +1633,35 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             new StreamTask().execute(fileItem);
         } else {
             // download and open
-            new DownloadAndOpen().execute(fileItem);
+            new DownloadAndOpen().executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, fileItem);
         }
     }
 
     @Override
     public void onDirectoryClicked(FileItem fileItem, int position) {
+        if (isSearchMode && fileItem.getRemote() != null && !fileItem.getRemote().getName().equals(remoteName)) {
+            RemoteItem targetRemote = fileItem.getRemote();
+            String targetPath = fileItem.getPath();
+            searchClicked();
+            Activity host = getActivity();
+            if (host instanceof MainActivity) {
+                ((MainActivity) host).openRemoteAtPath(targetRemote, targetPath);
+            }
+            return;
+        }
+
+        boolean wasDeepSearch = isSearchMode && searchScope != SearchScope.FOLDER;
         directoryPosition.put(directoryObject.getCurrentPath(), position);
-        breadcrumbView.addCrumb(fileItem.getName(), fileItem.getPath());
+        if (wasDeepSearch) {
+            buildStackFromPath(fileItem.getPath());
+            breadcrumbView.clearCrumbs();
+            breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
+            breadcrumbView.buildBreadCrumbsFromPath(fileItem.getPath());
+        } else {
+            breadcrumbView.addCrumb(fileItem.getName(), fileItem.getPath());
+            pathStack.push(directoryObject.getCurrentPath());
+        }
         swipeRefreshLayout.setRefreshing(true);
-        pathStack.push(directoryObject.getCurrentPath());
         if (!isInMoveMode && !recyclerViewAdapter.isInSelectMode()) {
             fab.show();
         }
@@ -1273,8 +1744,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     }
 
     private void showFileMenu(View view, final FileItem fileItem) {
+        final RemoteItem targetRemote = resolveItemRemote(fileItem);
+        final boolean isSameRemote = targetRemote.getName().equals(remoteName);
         PopupMenu popupMenu = new PopupMenu(context, view);
         popupMenu.getMenuInflater().inflate(R.menu.file_explorer_menu, popupMenu.getMenu());
+        androidx.core.view.MenuCompat.setGroupDividerEnabled(popupMenu.getMenu(), true);
         popupMenu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case R.id.action_file_properties:
@@ -1285,19 +1759,21 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                     break;
                 case R.id.action_serve:
                     String[] serveOptions = getResources().getStringArray(R.array.serve_options);
-                    AlertDialog.Builder builder = new AlertDialog.Builder(context);
+                    MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
                     builder.setItems(serveOptions, (dialog, which) -> {
                         Intent intent = new Intent(getContext(), StreamingService.class);
+                        intent.putExtra(StreamingService.ALLOW_REMOTE_ACCESS, false);
+                        intent.putExtra(StreamingService.ALLOW_WRITE, false);
                         switch (which) {
                             case 0: // HTTP
                                 intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.getPath());
-                                intent.putExtra(StreamingService.REMOTE_ARG, remote);
+                                intent.putExtra(StreamingService.REMOTE_ARG, targetRemote);
                                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP);
                                 intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true);
                                 break;
                             case 1: // Webdav
                                 intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.getPath());
-                                intent.putExtra(StreamingService.REMOTE_ARG, remote);
+                                intent.putExtra(StreamingService.REMOTE_ARG, targetRemote);
                                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_WEBDAV);
                                 intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true);
                                 break;
@@ -1327,10 +1803,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                     deleteFiles(Collections.singletonList(fileItem));
                     break;
                 case R.id.action_link:
-                    new LinkTask().execute(fileItem.getPath());
+                    new LinkTask(targetRemote).execute(fileItem.getPath());
                     break;
                 case R.id.action_sync:
-                    showSyncDialog(fileItem.getPath());
+                    showSyncDialog(targetRemote, fileItem.getPath());
                     break;
                 default:
                     return false;
@@ -1343,14 +1819,19 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         } else {
             popupMenu.getMenu().findItem(R.id.action_sync).setVisible(false);
         }
-        if (!remote.hasSyncSupport()) {
+        if (!isSameRemote) {
+            // Move destination picker only browses the currently open remote.
+            popupMenu.getMenu().findItem(R.id.action_move).setVisible(false);
+        }
+        if (!targetRemote.hasSyncSupport()) {
             // TODO: remove once destination sync is added.
             popupMenu.getMenu().findItem(R.id.action_sync).setVisible(false);
         }
-        if (!remote.hasLinkSupport()) {
+        Boolean cachedLinkSupport = CacheManager.getInstance(context).getPublicLinkSupport(targetRemote.getName());
+        if (!targetRemote.hasLinkSupport() || Boolean.FALSE.equals(cachedLinkSupport)) {
             popupMenu.getMenu().findItem(R.id.action_link).setVisible(false);
         }
-        if (remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) || remote.isPathAlias()) {
+        if (targetRemote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) || targetRemote.isPathAlias()) {
             // TODO: replace with .setTitle(copy) once destination copy is added
             popupMenu.getMenu().findItem(R.id.action_download).setVisible(false);
         }
@@ -1405,10 +1886,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         }
     }
 
-    private void showSyncDialog(String path) {
+    private void showSyncDialog(RemoteItem targetRemote, String path) {
+        syncTargetRemote = targetRemote != null ? targetRemote : remote;
         syncRemotePath = path;
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
 
         String[] options = getResources().getStringArray(R.array.sync_direction_options);
         builder.setTitle(R.string.select_sync_direction);
@@ -1457,21 +1939,55 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     private void deleteFiles(final List<FileItem> deleteList) {
         String title = getResources().getQuantityString(R.plurals.delete_x_items, deleteList.size(), deleteList.size());
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(context, R.style.RoundedCornersDialog);
         builder
                 .setTitle(title)
                 .setNegativeButton(getResources().getString(R.string.cancel), null)
                 .setPositiveButton(getResources().getString(R.string.delete), (dialog, which) -> {
                     recyclerViewAdapter.cancelSelection();
-                    for (FileItem deleteItem : deleteList) {
-                        EphemeralTaskManager.Companion.queueDelete(this.context, remote, deleteItem, directoryObject.getCurrentPath());
+                    View view = getView();
+                    if (view == null) {
+                        enqueueDeletes(deleteList);
+                        return;
                     }
-                    Toasty.info(context, getString(R.string.deleting_info), Toast.LENGTH_SHORT, true).show();
+                    // RC-37: defer the destructive enqueue until the Snackbar undo window elapses.
+                    // Once a delete worker has started it cannot be reliably cancelled, so we only
+                    // enqueue when the user lets the Snackbar time out (no Undo tap).
+                    final List<FileItem> pendingDeletes = new ArrayList<>(deleteList);
+                    Snackbar snackbar = Snackbar.make(view, getString(R.string.deleting_info), Snackbar.LENGTH_LONG);
+                    snackbar.setAction(R.string.undo, v -> {
+                        pendingDeletes.clear();
+                        Toast.makeText(context, getString(R.string.cancel), Toast.LENGTH_SHORT).show();
+                    });
+                    snackbar.addCallback(new Snackbar.Callback() {
+                        @Override
+                        public void onDismissed(Snackbar transientBottomBar, int event) {
+                            super.onDismissed(transientBottomBar, event);
+                            if (event != DISMISS_EVENT_ACTION && !pendingDeletes.isEmpty()) {
+                                enqueueDeletes(pendingDeletes);
+                            }
+                        }
+                    });
+                    snackbar.show();
                 });
         if(deleteList.size() == 1) {
             builder.setMessage(getString(R.string.name_will_be_deleted, deleteList.get(0).getName()));
         }
         builder.create().show();
+    }
+
+    private void enqueueDeletes(List<FileItem> deleteList) {
+        if (context == null) {
+            return;
+        }
+        for (Map.Entry<RemoteItem, List<FileItem>> entry : groupItemsByRemote(deleteList).entrySet()) {
+            RemoteItem targetRemote = entry.getKey();
+            List<FileItem> items = entry.getValue();
+            String refreshPath = targetRemote.getName().equals(remoteName) && (!isSearchMode || searchScope == SearchScope.FOLDER)
+                    ? directoryObject.getCurrentPath()
+                    : parentPathForItem(items.get(0), targetRemote);
+            EphemeralTaskManager.Companion.queueDelete(this.context, targetRemote, items, refreshPath);
+        }
     }
 
     private void renameFiles() {
@@ -1496,6 +2012,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private void moveFiles(List<FileItem> moveItems) {
         if (moveItems.size() < 1) {
             return;
+        }
+        for (FileItem item : moveItems) {
+            if (!resolveItemRemote(item).getName().equals(remoteName)) {
+                Toast.makeText(context, getString(R.string.error_moving_file), Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
         moveStartPath = directoryObject.getCurrentPath();
         moveList = new ArrayList<>(moveItems);
@@ -1530,6 +2052,22 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @Override
     public void onPositive(String tag, String input) {
         switch (tag) {
+            case OPEN_SMB_SHARE_DIALOG:
+                String share = input.trim();
+                if (share.isEmpty() || share.equals(".") || share.equals("..")
+                        || share.contains("/") || share.contains("\\")) {
+                    Toast.makeText(context, R.string.smb_invalid_share_name, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (getActivity() instanceof MainActivity) {
+                    Fragment dialog = getChildFragmentManager().findFragmentByTag(OPEN_SMB_SHARE_DIALOG);
+                    if (dialog instanceof InputDialog) {
+                        // Remove the dialog before the parent explorer enters the back stack.
+                        ((InputDialog) dialog).dismissNow();
+                    }
+                    ((MainActivity) getActivity()).openRemoteAtPath(remote, share);
+                }
+                break;
             case "new dir":
                 if (input.trim().length() == 0) {
                     return;
@@ -1547,13 +2085,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                     return;
                 }
                 recyclerViewAdapter.cancelSelection();
+                RemoteItem targetRemote = resolveItemRemote(renameItem);
+                String parentPath = parentPathForItem(renameItem, targetRemote);
                 String newFilePath;
-                if (directoryObject.getCurrentPath().equals("//" + remoteName)) {
+                if (parentPath.equals("//" + targetRemote.getName())) {
                     newFilePath = input;
                 } else {
-                    newFilePath = directoryObject.getCurrentPath() + "/" + input;
+                    newFilePath = parentPath + "/" + input;
                 }
-                new RenameFileTask().execute(renameItem.getPath(), newFilePath);
+                new RenameFileTask(targetRemote, parentPath).execute(renameItem.getPath(), newFilePath);
                 renameItem = null;
                 break;
         }
@@ -1637,8 +2177,23 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         @Override
         protected List<FileItem> doInBackground(Void... voids) {
-            List<FileItem> fileItemList;
-            fileItemList = rclone.getDirectoryContent(remote, directoryObject.getCurrentPath(), startAtRoot);
+            String curPath = directoryObject.getCurrentPath();
+            CacheManager cm = CacheManager.getInstance(context);
+            if (!silentFetch) {
+                CacheManager.CachedListing cached = cm.getDirectoryListing(remote, curPath, startAtRoot);
+                if (cached != null && !cached.isStale()) {
+                    return cached.getItems();
+                }
+            }
+            List<FileItem> fileItemList = rclone.getDirectoryContent(remote, curPath, startAtRoot);
+            if (fileItemList != null) {
+                cm.saveDirectoryListing(remote.getName(), curPath, fileItemList, startAtRoot);
+            } else if (!silentFetch) {
+                CacheManager.CachedListing fallback = cm.getDirectoryListing(remote, curPath, startAtRoot);
+                if (fallback != null) {
+                    return fallback.getItems();
+                }
+            }
             return fileItemList;
         }
 
@@ -1656,8 +2211,18 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 if (silentFetch) {
                     return;
                 }
-                Toasty.error(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show();
-                fileItems = new ArrayList<>();
+                View view = getView();
+                if (view != null && remote.isDirectSmb()
+                        && directoryObject.getCurrentPath().equals("//" + remoteName)) {
+                    Snackbar.make(view, R.string.smb_list_shares_failed, Snackbar.LENGTH_LONG)
+                            .setAction(R.string.smb_open_share, v -> showOpenSmbShareDialog())
+                            .show();
+                    return;
+                }
+                // UI-021: keep the currently-displayed content rather than blanking the list on a
+                // transient rclone error; the user can pull-to-refresh to retry.
+                Toast.makeText(context, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT).show();
+                return;
             }
 
             directoryObject.setContent(fileItems);
@@ -1688,7 +2253,14 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     @SuppressLint("StaticFieldLeak")
     private class RenameFileTask extends AsyncTask<String, Void, Boolean> {
 
+        private final RemoteItem targetRemote;
+        private final String targetParentPath;
         private String pathWhenTaskStarted;
+
+        RenameFileTask(RemoteItem targetRemote, String targetParentPath) {
+            this.targetRemote = targetRemote != null ? targetRemote : remote;
+            this.targetParentPath = targetParentPath;
+        }
 
         @Override
         protected void onPreExecute() {
@@ -1702,7 +2274,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             String oldFileName = strings[0];
             String newFileName = strings[1];
 
-            return rclone.moveTo(remote, oldFileName, newFileName);
+            return rclone.moveTo(targetRemote, oldFileName, newFileName);
         }
 
         @Override
@@ -1712,13 +2284,17 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 return;
             }
             if (result) {
-                Toasty.success(context, getString(R.string.file_renamed_success), Toast.LENGTH_SHORT, true).show();
+                CacheManager.getInstance(context).invalidateDirectory(targetRemote.getName(), targetParentPath);
+                Toast.makeText(context, getString(R.string.file_renamed_success), Toast.LENGTH_SHORT).show();
             } else {
-                Toasty.error(context, getString(R.string.error_moving_file), Toast.LENGTH_SHORT, true).show();
+                Toast.makeText(context, getString(R.string.error_moving_file), Toast.LENGTH_SHORT).show();
 
             }
-            if (!pathWhenTaskStarted.equals(directoryObject.getCurrentPath())) {
-                directoryObject.removePathFromCache(pathWhenTaskStarted);
+            if (targetRemote.getName().equals(remoteName)) {
+                directoryObject.removePathFromCache(targetParentPath);
+            }
+            if (!targetRemote.getName().equals(remoteName) || !pathWhenTaskStarted.equals(directoryObject.getCurrentPath())) {
+                swipeRefreshLayout.setRefreshing(false);
                 return;
             }
             if (fetchDirectoryTask != null) {
@@ -1755,9 +2331,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 return;
             }
             if (result) {
-                Toasty.success(context, getString(R.string.make_directory_success), Toast.LENGTH_SHORT, true).show();
+                CacheManager.getInstance(context).invalidateDirectory(remote.getName(), pathWhenTaskStarted);
+                Toast.makeText(context, getString(R.string.make_directory_success), Toast.LENGTH_SHORT).show();
             } else {
-                Toasty.error(context, getString(R.string.error_mkdir), Toast.LENGTH_SHORT, true).show();
+                Toast.makeText(context, getString(R.string.error_mkdir), Toast.LENGTH_SHORT).show();
             }
             if (!pathWhenTaskStarted.equals(directoryObject.getCurrentPath())) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted);
@@ -1782,6 +2359,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         private Process process;
         private volatile boolean isCancelled = false;
         private String mimeType;
+        private String targetRemoteLabel;
+        private String loadingFileLabel;
 
         DownloadAndOpen() {
             this(-1);
@@ -1801,10 +2380,11 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         @Override
         protected void onPreExecute() {
             super.onPreExecute();
+            loadingFileLabel = getString(R.string.loading_file);
 
             loadingDialog = new LoadingDialog()
                     .setCanCancel(false)
-                    .setTitle(getString(R.string.loading_file))
+                    .setTitle(loadingFileLabel)
                     .setNegativeButton(getResources().getString(R.string.cancel))
                     .setOnNegativeListener(() -> {
                         cancelProcess();
@@ -1818,22 +2398,64 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         @Override
         protected Boolean doInBackground(FileItem... fileItems) {
             FileItem fileItem = fileItems[0];
+            RemoteItem targetRemote = fileItem.getRemote() != null ? fileItem.getRemote() : remote;
+            targetRemoteLabel = targetRemote != null ? targetRemote.getDisplayName() : null;
             mimeType = fileItem.getMimeType();
-            File[] extCacheDirs = ContextCompat.getExternalCacheDirs(context);
-            if (extCacheDirs.length < 1) {
+            CacheManager cacheManager = CacheManager.getInstance(context);
+            File cachedFile = cacheManager.getCachedFile(
+                    targetRemote.getName(),
+                    fileItem.getPath(),
+                    fileItem.getSize(),
+                    fileItem.getModTime(),
+                    fileItem.getName()
+            );
+            if (cachedFile != null) {
+                fileLocation = cachedFile.getAbsolutePath();
+                return true;
+            }
+
+            File previewCacheDir = new File(context.getCacheDir(), "preview");
+            if (!previewCacheDir.exists() && !previewCacheDir.mkdirs()) {
                 return false;
             }
-            String saveLocation = extCacheDirs[0].getAbsolutePath();
+            String safeFileName = new File(fileItem.getName().replace('\\', '/')).getName().trim();
+            if (safeFileName.isEmpty() || ".".equals(safeFileName) || "..".equals(safeFileName)) {
+                return false;
+            }
+            String saveLocation = previewCacheDir.getAbsolutePath();
+            File targetFile = new File(previewCacheDir, safeFileName);
+            try {
+                if (!targetFile.getCanonicalPath().startsWith(previewCacheDir.getCanonicalPath() + File.separator)) {
+                    return false;
+                }
+            } catch (IOException e) {
+                return false;
+            }
+            if (targetFile.exists()) {
+                targetFile.setWritable(true);
+                targetFile.delete();
+            }
+            fileLocation = targetFile.getAbsolutePath();
 
-            fileLocation = saveLocation + "/" + fileItem.getName();
-
-            process = rclone.downloadFile(remote, fileItem, saveLocation);
-
+            process = rclone.downloadFile(targetRemote, fileItem, saveLocation);
             if (process != null) {
+                rclone.collectDiagnostics(process);
+                ProcessRegistry.updateProgress(
+                        process,
+                        fileItem.getName(),
+                        0,
+                        false,
+                        loadingFileLabel != null ? loadingFileLabel : "",
+                        "",
+                        "",
+                        Collections.emptyList()
+                );
                 try {
                     process.waitFor();
                 } catch (InterruptedException e) {
-                    if (!isCancelled) {
+                    if (isCancelled) {
+                        rclone.discardDiagnostics(process);
+                    } else {
                         FLog.e(TAG, "DownloadAndOpen/doInBackground: error waiting for process", e);
                     }
                     return false;
@@ -1841,12 +2463,30 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             }
 
             if (process != null && process.exitValue() == 0) {
+                rclone.logErrorOutput(process);
                 File savedFile = new File(fileLocation);
-                savedFile.setReadOnly();
+                File stored = cacheManager.putCachedFile(
+                        targetRemote.getName(),
+                        fileItem.getPath(),
+                        fileItem.getSize(),
+                        fileItem.getModTime(),
+                        fileItem.getName(),
+                        savedFile
+                );
+                if (stored != null) {
+                    savedFile.delete();
+                    fileLocation = stored.getAbsolutePath();
+                } else {
+                    savedFile.setReadOnly();
+                }
             }
 
             if (process != null && process.exitValue() != 0) {
-                rclone.logErrorOutput(process);
+                if (isCancelled) {
+                    rclone.discardDiagnostics(process);
+                } else {
+                    rclone.logErrorOutput(process);
+                }
             }
 
             return process != null && process.exitValue() == 0;
@@ -1857,28 +2497,23 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             super.onPostExecute(status);
             Dialogs.dismissSilently(loadingDialog);
             if (!status) {
+                if (context != null && !isCancelled) {
+                    Toast.makeText(context, R.string.error_downloading_file, Toast.LENGTH_SHORT).show();
+                }
                 return;
             }
             if (null == context) {
                 FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation);
                 return;
             }
-            Uri sharedFileUri = FileProvider.getUriForFile(context, BuildConfig.APPLICATION_ID + ".fileprovider", new File(fileLocation));
-            Intent intent = new Intent(Intent.ACTION_VIEW, sharedFileUri);
-
-            if (openAs == OPEN_AS_TEXT) {
-                intent.setDataAndType(sharedFileUri,"text/*");
-            } else if (openAs == OPEN_AS_IMAGE) {
-                intent.setDataAndType(sharedFileUri, "image/*");
-            } else {
-                if (mimeType != null && !"application/octet-stream".equals(mimeType)) {
-                    intent.setDataAndTypeAndNormalize(sharedFileUri, mimeType);
-                } else {
-                    intent.setDataAndType(sharedFileUri, "*/*");
-                }
-            }
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            tryStartActivity(context, intent);
+            File file = new File(fileLocation);
+            String remoteLabel = targetRemoteLabel != null ? targetRemoteLabel : (remote != null ? remote.getDisplayName() : null);
+            ApkInstallHelper.openFile(context, file, mimeType, openAs, remoteLabel, (settingsIntent, apkFile) -> {
+                pendingApkInstallFile = apkFile;
+                pendingApkRemoteLabel = remoteLabel;
+                installPermissionLauncher.launch(settingsIntent);
+                return kotlin.Unit.INSTANCE;
+            });
         }
     }
 
@@ -1890,6 +2525,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         public static final int OPEN_AS_AUDIO = 1;
         private int openAs;
         private LoadingDialog loadingDialog;
+        private Context appContext;
         private Intent serveIntent;
         private FileItem fileItem;
         private Intent intent;
@@ -1905,6 +2541,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         @Override
         protected void onPreExecute() {
             super.onPreExecute();
+            if (context != null) {
+                appContext = context.getApplicationContext();
+            }
             loadingDialog = new LoadingDialog()
                     .setCanCancel(false)
                     .setTitle(R.string.loading);
@@ -1916,23 +2555,32 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         @Override
         protected Boolean doInBackground(FileItem... fileItems) {
-            if(context == null) {
+            Context ctx = appContext != null ? appContext : (context != null ? context.getApplicationContext() : null);
+            if (ctx == null) {
                 FLog.w(TAG, "doInBackground: could not start stream, context is invalid");
                 return false;
             }
+            appContext = ctx;
             fileItem = fileItems[0];
-            int port = allocatePort(8080, true);
-            serveIntent = new Intent(context, StreamingService.class);
+            RemoteItem targetRemote = fileItem.getRemote() != null ? fileItem.getRemote() : remote;
+            int port = allocatePort(0, false);
+            byte[] tokenBytes = new byte[16];
+            new java.security.SecureRandom().nextBytes(tokenBytes);
+            String streamToken = android.util.Base64.encodeToString(
+                    tokenBytes, android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING | android.util.Base64.URL_SAFE);
+            serveIntent = new Intent(appContext, StreamingService.class);
             serveIntent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.getPath());
-            serveIntent.putExtra(StreamingService.REMOTE_ARG, remote);
+            serveIntent.putExtra(StreamingService.REMOTE_ARG, targetRemote);
             serveIntent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false);
             serveIntent.putExtra(StreamingService.SERVE_PORT, port);
+            serveIntent.putExtra(StreamingService.SERVE_BASE_URL, streamToken);
             // GH-87: Release old stream
-            context.stopService(new Intent(context, StreamingService.class));
-            tryStartService(context, serveIntent);
+            appContext.stopService(new Intent(appContext, StreamingService.class));
+            tryStartService(appContext, serveIntent);
 
             Uri uri = Uri.parse("http://127.0.0.1:" + port)
                     .buildUpon()
+                    .appendPath(streamToken)
                     .appendPath(fileItem.getName())
                     .build();
 
@@ -1954,7 +2602,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 }
             }
 
-            OkHttpClient client = new OkHttpClient.Builder().build();
             Request request = new Request.Builder().url(uri.toString()).head().build();
             int code = -1;
 
@@ -1962,9 +2609,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             boolean available = false;
             while (waitTime > 0) {
                 long waitStart = System.nanoTime();
-                try {
-                    FLog.v(TAG, "doInBackground: HEAD %s", uri.toString());
-                    Response response = client.newCall(request).execute();
+                FLog.v(TAG, "doInBackground: HEAD %s", uri.toString());
+                try (Response response = STREAM_HTTP_CLIENT.newCall(request).execute()) {
                     code = response.code();
 
                     if(BuildConfig.DEBUG) {
@@ -1996,28 +2642,30 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         @Override
         protected void onPostExecute(Boolean success) {
+            Dialogs.dismissSilently(loadingDialog);
             if (!isRunning) {
-                // TODO: restructure user flow
-                //       1) Start the host service and display a notification
-                //          "Loading file for streaming"
-                //       2) If the stream becomes available, set notification
-                //          intent to start stream
-                //          a) The user has not navigated away -> invoke Intent
-                //          b) The user has navigated away -> Send an intent to
-                //             the service to update its notification
                 FLog.w(TAG, "Streaming failed: user navigated away before stream could load");
+                if (appContext != null && serveIntent != null) {
+                    appContext.stopService(serveIntent);
+                }
                 return;
             }
-            Dialogs.dismissSilently(loadingDialog);
-            if(success) {
+            if (success) {
                 Activity activity = getActivity();
                 if (null == activity) {
+                    if (appContext != null && serveIntent != null) {
+                        appContext.stopService(serveIntent);
+                    }
                     return;
                 }
                 tryStartActivityForResult(activity, intent, STREAMING_INTENT_RESULT);
             } else {
-                Toasty.error(context, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show();
-                context.stopService(serveIntent);
+                if (context != null && isAdded()) {
+                    Toast.makeText(context, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG).show();
+                }
+                if (appContext != null && serveIntent != null) {
+                    appContext.stopService(serveIntent);
+                }
             }
         }
     }
@@ -2035,18 +2683,28 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             super.onPostExecute(result);
             if (isRunning) {
                 if (result) {
-                    Toasty.success(context, getString(R.string.trash_emptied), Toast.LENGTH_SHORT, true).show();
+                    Toast.makeText(context, getString(R.string.trash_emptied), Toast.LENGTH_SHORT).show();
                 } else {
-                    Toasty.error(context, getString(R.string.error_emptying_trash), Toast.LENGTH_SHORT, true).show();
+                    Toast.makeText(context, getString(R.string.error_emptying_trash), Toast.LENGTH_SHORT).show();
                 }
             }
         }
     }
 
     @SuppressLint("StaticFieldLeak")
-    private class LinkTask extends AsyncTask<String, Void, String> {
+    private class LinkTask extends AsyncTask<String, Void, Rclone.LinkResult> {
 
+        private final RemoteItem targetRemote;
         private LoadingDialog loadingDialog;
+        private String linkPath;
+
+        LinkTask() {
+            this(remote);
+        }
+
+        LinkTask(RemoteItem targetRemote) {
+            this.targetRemote = targetRemote != null ? targetRemote : remote;
+        }
 
         @Override
         protected void onPreExecute() {
@@ -2059,36 +2717,32 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         }
 
         @Override
-        protected String doInBackground(String... strings) {
-            String linkPath = strings[0];
-            return rclone.link(remote, linkPath);
+        protected Rclone.LinkResult doInBackground(String... strings) {
+            linkPath = strings[0];
+            return rclone.linkWithOptions(targetRemote, linkPath, null, false);
         }
 
         @Override
-        protected void onPostExecute(String link) {
+        protected void onPostExecute(Rclone.LinkResult result) {
             Dialogs.dismissSilently(loadingDialog);
             if (null == getContext()) {
                 return;
             }
 
-            if (link == null) {
-                Toasty.error(context, getString(R.string.error_generating_link), Toast.LENGTH_SHORT, true).show();
+            if (result == null || !result.isSuccess() || result.url == null) {
+                String msg = (result != null && result.errorMessage != null)
+                        ? result.errorMessage
+                        : getString(R.string.error_generating_link);
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show();
                 return;
             }
 
             LinkDialog linkDialog = new LinkDialog()
-                    .setLinkUrl(link);
+                    .setLinkUrl(result.url)
+                    .setTarget(targetRemote, linkPath);
             if (getFragmentManager() != null && !getChildFragmentManager().isStateSaved()) {
                 linkDialog.show(getChildFragmentManager(), "link dialog");
             }
-
-            ClipboardManager clipboardManager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-            ClipData clipData = ClipData.newPlainText("Copied link", link);
-            if (clipboardManager == null) {
-                return;
-            }
-            clipboardManager.setPrimaryClip(clipData);
-            Toasty.info(context, getString(R.string.link_copied_to_clipboard), Toast.LENGTH_SHORT, true).show();
         }
 
         @Override

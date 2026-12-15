@@ -2,15 +2,24 @@ package ca.pkay.rcloneexplorer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StrictMode;
-import android.util.Base64;
 import android.util.SparseArray;
 
 import androidx.annotation.IntDef;
+import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.preference.PreferenceManager;
+import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup;
 import ca.pkay.rcloneexplorer.util.FLog;
+import ca.pkay.rcloneexplorer.util.ProxyPasswordStore;
+import ca.pkay.rcloneexplorer.util.Rfc3339Deserializer;
+import ca.pkay.rcloneexplorer.util.UnixDomainSocketFactory;
+import io.github.x0b.safdav.SafBase64;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -20,7 +29,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
-import ca.pkay.rcloneexplorer.util.Rfc3339Deserializer;
+import okhttp3.Authenticator;
 import okhttp3.Credentials;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -29,18 +38,27 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UnsupportedEncodingException;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
-import java.net.ServerSocket;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.URLEncoder;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -64,8 +82,8 @@ public class RcloneRcd {
     private static final int EXITED = -1;
     private static final int ERROR = 1;
 
-    private static String rcUser = "admin";
-    private static String rcPass = initPass();
+    private final String rcUser = "admin";
+    private volatile String rcPass = initPass();
 
     private final Context context;
     //private final Log2File log2File;
@@ -73,25 +91,38 @@ public class RcloneRcd {
 
     private final String configPath;
     private final String rclone;
+    private final File rcdSocketFile;
+    private static final int MAX_CONSECUTIVE_IO_FAILURES = 5;
+
     private Process rcd;
-    private boolean stopped = false;
+    private volatile boolean stopped = false;
     private Object mainThreadLock = new Object();
 
     final BlockingQueue<Integer> pendingJobs;
     final SparseArray<JobStatusHandler> jobsHandlers;
     final SparseArray<JobStatusResponse> lastStatus;
+    private final Map<Integer, Integer> jobIoFailures = new HashMap<>();
     private final ScheduledExecutorService jobMonitorService;
+    private final ExecutorService jobStatusExecutor;
     final JobsUpdateHandler jobsUpdateHandler;
 
     private ScheduledFuture<?> jobsUpdateFuture;
-    private int port;
     private Handler mainHandler;
 
-    private static String initPass() {
+    @VisibleForTesting
+    static String initPass() {
         SecureRandom random = new SecureRandom();
-        byte[] values = new byte[16];
+        byte[] values = new byte[24];
         random.nextBytes(values);
-        return Base64.encodeToString(values, Base64.NO_WRAP | Base64.URL_SAFE);
+        return SafBase64.encodeUrlSafeNoPadding(values);
+    }
+
+    @VisibleForTesting
+    static ObjectMapper createObjectMapper() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        objectMapper.configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
+        objectMapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.NON_PRIVATE);
+        return objectMapper;
     }
 
     public RcloneRcd(Context context, JobsUpdateHandler handler) {
@@ -99,12 +130,19 @@ public class RcloneRcd {
         this.jobsUpdateHandler = handler;
         configPath = context.getFilesDir().getPath() + "/rclone.conf";
         rclone = context.getApplicationInfo().nativeLibraryDir + "/librclone.so";
-        mapper = new ObjectMapper();
-        mapper.configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false);
-        mapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.NON_PRIVATE);
+        rcdSocketFile = new File(context.getFilesDir(), "rcd.sock");
+        mapper = createObjectMapper();
         pendingJobs = new LinkedBlockingQueue<>();
         jobsHandlers = new SparseArray<>();
         lastStatus = new SparseArray<>();
+        // Used to fan out per-job job/status HTTP calls so that N concurrent jobs don't get
+        // polled strictly sequentially on the single-thread monitor (each call is a localhost
+        // round-trip). See the transmission-speed audit (item 12).
+        jobStatusExecutor = Executors.newFixedThreadPool(4, r -> {
+            Thread t = new Thread(r, "rcd-job-status");
+            t.setDaemon(true);
+            return t;
+        });
         jobMonitorService = Executors.newSingleThreadScheduledExecutor();
     }
 
@@ -114,32 +152,69 @@ public class RcloneRcd {
     public void startRcd() {
         try {
             FLog.d(TAG, "startRcd: starting rclone process");
-            port = nextAvailablePort();
-            String addr = "localhost:" + port;
-            String tmpDir = context.getCacheDir().getAbsolutePath();
-            String logFile = context.getExternalFilesDir("logs").getAbsolutePath() + "/rcd.log";
-            SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-            ArrayList<String> parameters = new ArrayList<>(Arrays.asList(
-                    rclone,
-                    "--config", configPath,
-                    "--rc-addr", addr,
-                    "--rc-user", rcUser,
-                    "--rc-pass", rcPass,
-                    "--rc-serve"));
-            if (pref.getBoolean(context.getString(R.string.pref_key_logs), false)) {
-                parameters.addAll(Arrays.asList(
-                        "--log-file", logFile,
-                        "--dump", "headers",
-                        "-vvv"));
+            rcPass = initPass();
+            okHttpClient = null;
+            if (rcdSocketFile.exists() && !rcdSocketFile.delete()) {
+                FLog.w(TAG, "startRcd: failed to remove stale rcd socket");
             }
-            parameters.add("rcd");
+            File logsDir = new File(context.getFilesDir(), "logs");
+            if (!logsDir.exists()) {
+                logsDir.mkdirs();
+            }
+            SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
+            String transfers = pref.getString(context.getString(R.string.pref_key_transfers), "4");
+            String logFile = pref.getBoolean(context.getString(R.string.pref_key_logs), false)
+                    ? new File(logsDir, "rcd.log").getAbsolutePath()
+                    : null;
+            List<String> parameters = buildRcdCommandArgs(rclone, configPath, rcdSocketFile, transfers, logFile);
             rcd = Runtime.getRuntime().exec(parameters.toArray(new String[0]), getEnv());
+            if (logFile == null) {
+                drainStreamAsync(rcd.getInputStream(), "rcd-stdout-drain");
+                drainStreamAsync(rcd.getErrorStream(), "rcd-stderr-drain");
+            }
+            ProcessRegistry.registerRcd(rcd);
+            ProcessRegistry.updateProgress(
+                    rcd,
+                    context.getString(R.string.rclone_daemon),
+                    0,
+                    false,
+                    context.getString(R.string.rcd_service_notification_no_active_jobs),
+                    "",
+                    "",
+                    Collections.emptyList()
+            );
         } catch (IOException e) {
             FLog.e(TAG, "startRcd: error", e);
             throw new RuntimeException(e);
         }
         // PendingRcloneJobs blocks thread until first job arrives
         jobsUpdateFuture = jobMonitorService.scheduleWithFixedDelay(new PendingRcloneJobs(), 0, 1, TimeUnit.SECONDS);
+    }
+
+    @VisibleForTesting
+    static List<String> buildRcdCommandArgs(
+            String rcloneBin,
+            String configPath,
+            File socketFile,
+            @Nullable String transfers,
+            @Nullable String logFile) {
+        String safeTransfers = SharedPreferencesBackup.sanitizeTransfers(transfers);
+        ArrayList<String> parameters = new ArrayList<>(Arrays.asList(
+                rcloneBin,
+                "--config", configPath,
+                "--rc-addr", "unix://" + socketFile.getAbsolutePath(),
+                "--rc-serve",
+                // Transfer throughput tuning for VCP/rcd-driven operations.
+                "--transfers", safeTransfers,
+                "--buffer-size", "16M",
+                "--multi-thread-streams", "4"));
+        if (logFile != null && !logFile.isEmpty()) {
+            parameters.addAll(Arrays.asList(
+                    "--log-file", logFile,
+                    "-vv"));
+        }
+        parameters.add("rcd");
+        return parameters;
     }
 
     public String[] getEnv() {
@@ -151,19 +226,19 @@ public class RcloneRcd {
             String noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost");
             String protocol = pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http");
             String host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost");
-            String user = pref.getString(context.getString(R.string.pref_key_proxy_username), "user");
-            String pass = pref.getString(context.getString(R.string.pref_key_proxy_password), "pass");
+            String user = pref.getString(context.getString(R.string.pref_key_proxy_username), "");
+            String pass = ProxyPasswordStore.getDecryptedPassword(context);
             int port = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080);
-            String auth = "";
-            if(!(user + pass).isEmpty()) {
-                auth = user+":"+pass+"@";
-            }
-            String url = protocol + "://" + auth + host + ":" + port;
+            String url = ProxyPasswordStore.buildProxyUrl(protocol, host, port, user, pass);
             // per https://golang.org/pkg/net/http/#ProxyFromEnvironment
             environmentValues.add("http_proxy=" + url);
             environmentValues.add("https_proxy=" + url);
             environmentValues.add("no_proxy=" + noProxy);
         }
+
+        // Pass RC credentials over environment instead of argv process listing.
+        environmentValues.add("RCLONE_RC_USER=" + rcUser);
+        environmentValues.add("RCLONE_RC_PASS=" + rcPass);
 
         // if TMPDIR is not set, golang uses /data/local/tmp which is only
         // only accessible for the shell user
@@ -173,38 +248,56 @@ public class RcloneRcd {
         // ignore chtimes errors
         // ref: https://github.com/rclone/rclone/issues/2446
         environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true");
+
+        // The pre-built linux rclone binaries do not know how to find the Android certificate store.
+        // We set SSL_CERT_DIR to Android's native certificate store path.
+        environmentValues.add("SSL_CERT_DIR=/system/etc/security/cacerts");
+
+        environmentValues.add("RCLONE_DNS_SERVERS=" + getDnsServers());
+
         return environmentValues.toArray(new String[0]);
     }
 
-    /**
-     * Warning: do not hand out to clients, this contains rc auth data!
-     * @return
-     */
-    public String getServeBase() {
-        return new StringBuilder()
-                .append("http://")
-                .append(rcUser)
-                .append(':')
-                .append(rcPass)
-                .append("@127.0.0.1:")
-                .append(port)
-                .toString();
+    private String getDnsServers() {
+        String fallback = "8.8.8.8:53,8.8.4.4:53";
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return fallback;
+            Network network = cm.getActiveNetwork();
+            if (network == null) return fallback;
+            LinkProperties lp = cm.getLinkProperties(network);
+            if (lp == null) return fallback;
+            StringBuilder sb = new StringBuilder();
+            for (InetAddress dns : lp.getDnsServers()) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(dns.getHostAddress()).append(":53");
+            }
+            return sb.length() > 0 ? sb.toString() : fallback;
+        } catch (Exception e) {
+            FLog.e(TAG, "Failed to detect DNS servers, using fallback", e);
+            return fallback;
+        }
     }
 
-    private static int nextAvailablePort() {
-        try (ServerSocket serverSocket = new ServerSocket(0)) {
-            serverSocket.setReuseAddress(true);
-            return serverSocket.getLocalPort();
-        } catch (IOException e) {
-            FLog.e(TAG, "nextAvailablePort: could not get port", e);
-        }
-        throw new IllegalStateException("No port available");
+    private static void drainStreamAsync(InputStream stream, String threadName) {
+        Thread thread = new Thread(() -> {
+            try (InputStream is = stream) {
+                byte[] buffer = new byte[4096];
+                while (is.read(buffer) != -1) {
+                    // discard output so subprocess pipe buffers cannot fill and deadlock
+                }
+            } catch (IOException ignored) {
+            }
+        }, threadName);
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /**
      * Stop the rcd server
      */
     public void stopRcd() {
+        stopped = true;
         if (null != rcd) {
             FLog.d(TAG, "Stopping Rclone");
             rcd.destroy();
@@ -212,7 +305,11 @@ public class RcloneRcd {
         if (null != jobsUpdateFuture) {
             jobsUpdateFuture.cancel(true);
         }
-        stopped = true;
+        jobMonitorService.shutdownNow();
+        jobStatusExecutor.shutdownNow();
+        if (rcdSocketFile.exists() && !rcdSocketFile.delete()) {
+            FLog.w(TAG, "stopRcd: failed to remove rcd socket");
+        }
     }
 
     /**
@@ -281,9 +378,11 @@ public class RcloneRcd {
             synchronized (mainThreadLock) {
                 StrictMode.ThreadPolicy policy = new StrictMode.ThreadPolicy.Builder().permitNetwork().build();
                 StrictMode.setThreadPolicy(policy);
-                T result = performRcCall(method, params, null, responseType);
-                StrictMode.setThreadPolicy(previous);
-                return result;
+                try {
+                    return performRcCall(method, params, null, responseType);
+                } finally {
+                    StrictMode.setThreadPolicy(previous);
+                }
             }
         } else {
             return performRcCall(method, params, null, responseType);
@@ -309,35 +408,49 @@ public class RcloneRcd {
                 }
                 StrictMode.ThreadPolicy policy = new StrictMode.ThreadPolicy.Builder().permitNetwork().build();
                 StrictMode.setThreadPolicy(policy);
-                T result = performRcCall(method, params, typeReference, null);
-                StrictMode.setThreadPolicy(previous);
-                return result;
+                try {
+                    return performRcCall(method, params, typeReference, null);
+                } finally {
+                    StrictMode.setThreadPolicy(previous);
+                }
             }
         } else {
             return performRcCall(method, params, typeReference, null);
         }
     }
 
-    private OkHttpClient okHttpClient;
+    private volatile OkHttpClient okHttpClient;
+
+    @VisibleForTesting
+    static Authenticator buildRcdAuthenticator(String user, String pass) {
+        return (route, response) -> {
+            if (response.request().header("Authorization") != null) {
+                return null;
+            }
+            String credential = Credentials.basic(user, pass);
+            return response.request().newBuilder()
+                    .header("Authorization", credential).build();
+        };
+    }
 
     private OkHttpClient prepareClient() {
-        if (null == okHttpClient) {
-            OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                    .authenticator((route, response) -> {
-                        String credential = Credentials.basic(rcUser, rcPass);
-                        return response.request().newBuilder()
-                                .header("Authorization", credential).build();
-                    });
+        OkHttpClient client = okHttpClient;
+        if (null == client) {
+            synchronized (this) {
+                client = okHttpClient;
+                if (null == client) {
+                    OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                            .proxy(Proxy.NO_PROXY)
+                            .dns(hostname -> Collections.singletonList(InetAddress.getLoopbackAddress()))
+                            .socketFactory(new UnixDomainSocketFactory(rcdSocketFile))
+                            .authenticator(buildRcdAuthenticator(rcUser, rcPass));
 
-            /*if (DEBUG) {
-                okhttp3.logging.HttpLoggingInterceptor logging = new okhttp3.logging.HttpLoggingInterceptor();
-                logging.level(okhttp3.logging.HttpLoggingInterceptor.Level.HEADERS);
-                builder.addInterceptor(logging);
-            }*/
-
-            okHttpClient = builder.build();
+                    client = builder.build();
+                    okHttpClient = client;
+                }
+            }
         }
-        return okHttpClient;
+        return client;
     }
 
     // throws RcdOpException when the server returns an error message
@@ -347,7 +460,6 @@ public class RcloneRcd {
         HttpUrl url = new HttpUrl.Builder()
                 .scheme("http")
                 .host("localhost")
-                .port(port)
                 .addPathSegments(method)
                 .build();
         byte[] callParams;
@@ -423,35 +535,156 @@ public class RcloneRcd {
                 return;
             }
             FLog.v(TAG, "pendingRcloneJobs: checking status");
-            List<Integer> pending = new ArrayList<>();
+            // Snapshot current job ids, then fetch each job's status concurrently. The HTTP
+            // fetches run in parallel on jobStatusExecutor. lastStatus and jobsHandlers are only
+            // mutated inside synchronized blocks; the per-job result (jobId to re-queue, or -1
+            // for a terminal job) is returned via the Future and collected back here on the
+            // monitor thread, so `pending` is never touched off-thread.
+            List<Integer> currentJobIds = new ArrayList<>();
             while (null != pendingJobs.peek()) {
-                Integer jobId = pendingJobs.remove();
-                FLog.v(TAG, "checking job: " + jobId);
-                JobStatusResponse response = null;
+                currentJobIds.add(pendingJobs.remove());
+            }
+            List<Future<Integer>> futures = new ArrayList<>(currentJobIds.size());
+            for (Integer jobId : currentJobIds) {
+                futures.add(jobStatusExecutor.submit((Callable<Integer>) () -> {
+                    try {
+                        JobStatusResponse response = getJobStatus(jobId);
+                        synchronized (jobIoFailures) {
+                            jobIoFailures.remove(jobId);
+                        }
+                        synchronized (lastStatus) {
+                            lastStatus.put(jobId, response);
+                        }
+                        if (response.finished) {
+                            JobStatusHandler handler;
+                            synchronized (jobsHandlers) {
+                                handler = jobsHandlers.get(jobId);
+                                jobsHandlers.remove(jobId);
+                            }
+                            if (null != handler) {
+                                FLog.v(TAG, "job finished: " + jobId);
+                                mainThread(handler, response);
+                            }
+                            return -1; // terminal: do not re-queue
+                        }
+                        FLog.v(TAG, "job running: " + jobId);
+                        return jobId; // still running: re-queue
+                    } catch (RcdIOException e) {
+                        FLog.e(TAG, "job IO error: ", e);
+                        if (stopped) {
+                            notifyDroppedJob(jobId, e.getError());
+                            synchronized (jobIoFailures) {
+                                jobIoFailures.remove(jobId);
+                            }
+                            return -1;
+                        }
+                        int failures;
+                        synchronized (jobIoFailures) {
+                            Integer prev = jobIoFailures.get(jobId);
+                            failures = (prev == null ? 0 : prev) + 1;
+                            if (failures >= MAX_CONSECUTIVE_IO_FAILURES) {
+                                jobIoFailures.remove(jobId);
+                            } else {
+                                jobIoFailures.put(jobId, failures);
+                            }
+                        }
+                        if (failures >= MAX_CONSECUTIVE_IO_FAILURES) {
+                            FLog.w(TAG, "Dropping job %d after %d consecutive IO failures", jobId, failures);
+                            notifyDroppedJob(jobId, e.getError());
+                            return -1;
+                        }
+                        return jobId;
+                    } catch (RcdOpException e) {
+                        FLog.e(TAG, "job error: ", e);
+                        if ("job not found".equals(e.getError()) || stopped) {
+                            notifyDroppedJob(jobId, e.getError());
+                            synchronized (jobIoFailures) {
+                                jobIoFailures.remove(jobId);
+                            }
+                            return -1; // drop unknown job
+                        }
+                        return jobId; // transient error: retry next tick
+                    }
+                }));
+            }
+            List<Integer> pending = new ArrayList<>();
+            List<Integer> completedJobIds = new ArrayList<>();
+            for (int i = 0; i < futures.size(); i++) {
+                Future<Integer> f = futures.get(i);
+                Integer jobId = currentJobIds.get(i);
                 try {
-                    response = getJobStatus(jobId);
-                    lastStatus.put(jobId, response);
-                } catch (RcdOpException e) {
-                    FLog.e(TAG, "job error: ", e);
-                    if ("job not found".equals(e.getError())) {
-                        continue;
+                    int requeue = f.get();
+                    if (requeue != -1) {
+                        pending.add(requeue);
+                    } else {
+                        completedJobIds.add(jobId);
                     }
-                }
-                if (response.finished) {
-                    JobStatusHandler handler = jobsHandlers.get(jobId);
-                    if (null != handler) {
-                        FLog.v(TAG, "job finished: " + jobId);
-                        mainThread(handler, response);
-                    }
-                } else {
-                    FLog.v(TAG, "job running: " + jobId);
-                    pending.add(jobId);
+                } catch (Exception e) {
+                    FLog.w(TAG, "job status future failed: %s", e.toString());
                 }
             }
-            pendingJobs.addAll(pending);
+            if (!stopped) {
+                pendingJobs.addAll(pending);
+            }
+            SparseArray<JobStatusResponse> snapshot;
+            synchronized (lastStatus) {
+                snapshot = lastStatus.clone();
+                for (Integer completedId : completedJobIds) {
+                    lastStatus.remove(completedId);
+                }
+            }
+            if (rcd != null) {
+                long running = 0;
+                long finished = 0;
+                long failed = 0;
+                for (int i = 0; i < snapshot.size(); i++) {
+                    JobStatusResponse resp = snapshot.valueAt(i);
+                    if (resp == null) continue;
+                    if (resp.finished) {
+                        if (resp.success) finished++;
+                        else failed++;
+                    } else {
+                        running++;
+                    }
+                }
+                long total = running + finished + failed;
+                if (total > 0) {
+                    int pct = running == 0 ? 100 : (int) (((finished + failed) * 100L) / total);
+                    String statusLine = context.getString(
+                            R.string.rcd_service_notification_stats_template,
+                            running, finished, failed
+                    );
+                    ProcessRegistry.updateProgress(
+                            rcd,
+                            context.getString(R.string.rclone_daemon),
+                            pct,
+                            running > 0,
+                            statusLine,
+                            "",
+                            "",
+                            Collections.emptyList()
+                    );
+                }
+            }
             if (null != jobsUpdateHandler) {
-                mainThread(() -> jobsUpdateHandler.onRcdJobsUpdate(lastStatus));
+                mainThread(() -> jobsUpdateHandler.onRcdJobsUpdate(snapshot));
             }
+        }
+    }
+
+    private void notifyDroppedJob(int jobId, @Nullable String error) {
+        JobStatusHandler handler;
+        synchronized (jobsHandlers) {
+            handler = jobsHandlers.get(jobId);
+            jobsHandlers.remove(jobId);
+        }
+        if (handler != null) {
+            JobStatusResponse failed = new JobStatusResponse();
+            failed.id = jobId;
+            failed.finished = true;
+            failed.success = false;
+            failed.error = error;
+            mainThread(handler, failed);
         }
     }
 
@@ -468,6 +701,16 @@ public class RcloneRcd {
 
     public boolean hasPendingJobs() {
         return pendingJobs.size() > 0;
+    }
+
+    /**
+     * Registers a completion handler for an rcd job. Must be synchronized because the job-status
+     * poller threads read this map concurrently (see {@link #jobStatusExecutor}).
+     */
+    private void registerJobHandler(int jobId, JobStatusHandler handler) {
+        synchronized (jobsHandlers) {
+            jobsHandlers.append(jobId, handler);
+        }
     }
 
     public interface JobsUpdateHandler {
@@ -505,13 +748,13 @@ public class RcloneRcd {
 
     public void sync(String srcFs, String dstFs, JobStatusHandler handler) {
         JobIdResponse response = performRcCall("sync/sync", new SyncRcOpParam(srcFs, dstFs), JobIdResponse.class);
-        jobsHandlers.append(response.jobid, handler);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
     }
 
     public void copy(String srcFs, String dstFs, JobStatusHandler handler) {
         JobIdResponse response = performRcCall("sync/copy", new CopyRcOpParam(srcFs, dstFs), JobIdResponse.class);
-        jobsHandlers.append(response.jobid, handler);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
     }
 
@@ -521,13 +764,13 @@ public class RcloneRcd {
         srcPath = pathAsPath(srcRemoteName, srcPath);
         dstPath = pathAsPath(dstRemoteName, dstPath);
         JobIdResponse response = performRcCall("operations/copyfile", new CopyFileRcOpParam(srcPath, srcFs, dstPath, dstFs), JobIdResponse.class);
-        jobsHandlers.append(response.jobid, handler);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
     }
 
     public void move(String srcFs, String dstFs, JobStatusHandler handler) {
         JobIdResponse response = performRcCall("sync/move", new MoveRcOpParam(srcFs, dstFs, false), JobIdResponse.class);
-        jobsHandlers.append(response.jobid, handler);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
     }
 
@@ -559,7 +802,7 @@ public class RcloneRcd {
         String fs = remoteNameAsFs(remoteName);
         path = pathAsPath(remoteName, path);
         JobIdResponse response = performRcCall("operations/deletefile", new DeleteFileRcOpParam(fs, path), JobIdResponse.class);
-        jobsHandlers.append(response.jobid, handler);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
     }
 
@@ -567,7 +810,7 @@ public class RcloneRcd {
         String fs = remoteNameAsFs(remoteName);
         path = pathAsPath(remoteName, path);
         JobIdResponse response = performRcCall("operations/purge", new PurgeRcOpParam(fs, path), JobIdResponse.class);
-        jobsHandlers.append(response.jobid, handler);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
     }
 
@@ -588,8 +831,8 @@ public class RcloneRcd {
         String dstFs = remoteNameAsFs(dstRemoteName);
         String dstRemote = pathAsPath(dstRemoteName, dstPath);
         JobIdResponse response = performRcCall("operations/movefile", new MoveFileRcOpParam(srcFs, srcRemote, dstFs, dstRemote), JobIdResponse.class);
+        registerJobHandler(response.jobid, handler);
         pendingJobs.add(response.jobid);
-        jobsHandlers.append(response.jobid, handler);
     }
 
     public String getPublicLink(String remoteName, String path) {

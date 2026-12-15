@@ -9,8 +9,8 @@ import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
-import de.felixnuesse.extract.extensions.tag
-import de.felixnuesse.extract.settings.preferences.ButtonPreference
+import de.schuelken.cloudbridge.extensions.tag
+import de.schuelken.cloudbridge.settings.preferences.ButtonPreference
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -26,6 +26,11 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         requireActivity().title = getString(R.string.logging_settings_header)
 
+        findPreference<Preference>("open_logs")?.setOnPreferenceClickListener {
+            (requireActivity() as ca.pkay.rcloneexplorer.Activities.SettingsActivity).showLogs()
+            true
+        }
+
         val sigkill = findPreference<Preference>("TempKeySigquit") as ButtonPreference
         sigkill.setButtonText(getString(R.string.pref_send_sigquit_button))
         sigkill.setButtonOnClick {
@@ -35,38 +40,46 @@ class LogPreferencesFragment : PreferenceFragmentCompat() {
     }
 
 
+    override fun onResume() {
+        super.onResume()
+        requireActivity().title = getString(R.string.logging_settings_header)
+    }
+
     private fun sigquitAll() {
-        Toast.makeText(context, "Round Sync: Stopping everything", Toast.LENGTH_LONG).show()
-        try {
-            val runtime = Runtime.getRuntime()
-            val process = runtime.exec("ps")
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            var line: String?
-            val output = StringBuilder()
-            while ((reader.readLine().also { line = it }) != null) {
-                output.append('\n')
-                output.append(line)
-            }
-
-            process.waitFor()
-
-            val regex = "\\s+(\\d+)\\s+\\d+\\s+\\d+\\s+.+librclone.+$"
-            val pattern = Pattern.compile(regex, Pattern.MULTILINE)
-            val matcher = pattern.matcher(output.toString())
-
-            while (matcher.find()) {
-                for (i in 1..matcher.groupCount()) {
-                    val pidMatch = matcher.group(i) ?: continue
-                    val pid = pidMatch.toInt()
-                    FLog.i(tag(), "SIGQUIT to process pid=%s", pid)
-                    Process.sendSignal(pid, Process.SIGNAL_QUIT)
+        Toast.makeText(context, getString(R.string.stopping_everything), Toast.LENGTH_LONG).show()
+        val logTag = tag()
+        Thread {
+            try {
+                val runtime = Runtime.getRuntime()
+                val process = runtime.exec("ps")
+                val reader = BufferedReader(InputStreamReader(process.inputStream))
+                var line: String?
+                val output = StringBuilder()
+                while ((reader.readLine().also { line = it }) != null) {
+                    output.append('\n')
+                    output.append(line)
                 }
+
+                process.waitFor()
+
+                val regex = "\\s+(\\d+)\\s+\\d+\\s+\\d+\\s+.+librclone.+$"
+                val pattern = Pattern.compile(regex, Pattern.MULTILINE)
+                val matcher = pattern.matcher(output.toString())
+
+                while (matcher.find()) {
+                    for (i in 1..matcher.groupCount()) {
+                        val pidMatch = matcher.group(i) ?: continue
+                        val pid = pidMatch.toInt()
+                        FLog.i(logTag, "SIGQUIT to process pid=%s", pid)
+                        Process.sendSignal(pid, Process.SIGNAL_QUIT)
+                    }
+                }
+                Process.killProcess(Process.myPid())
+            } catch (e: IOException) {
+                FLog.e(logTag, "Error executing shell commands", e)
+            } catch (e: InterruptedException) {
+                FLog.e(logTag, "Error executing shell commands", e)
             }
-            Process.killProcess(Process.myPid())
-        } catch (e: IOException) {
-            FLog.e(tag(), "Error executing shell commands", e)
-        } catch (e: InterruptedException) {
-            FLog.e(tag(), "Error executing shell commands", e)
-        }
+        }.start()
     }
 }
