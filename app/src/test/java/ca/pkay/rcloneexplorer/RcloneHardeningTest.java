@@ -37,6 +37,34 @@ public class RcloneHardeningTest {
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
     @Test
+    public void encryptedHeaderSkipsCommentsAndStopsAtFirstSetting() throws IOException {
+        File config = tempFolder.newFile();
+        assertFalse(Rclone.hasEncryptedHeader(config));
+        Files.write(config.toPath(), "# encrypted\n ; comment\n\nRCLONE_ENCRYPT_V0:\ncontent".getBytes(StandardCharsets.UTF_8));
+        assertTrue(Rclone.hasEncryptedHeader(config));
+        Files.write(config.toPath(), "[Облако]\ntype = memory\nRCLONE_ENCRYPT_V0:\n".getBytes(StandardCharsets.UTF_8));
+        assertFalse(Rclone.hasEncryptedHeader(config));
+    }
+
+    @Test
+    public void failedUnlockPreservesOriginalAndRemovesPlaintext() throws IOException {
+        File original = tempFolder.newFile();
+        Files.write(original.toPath(), "encrypted".getBytes(StandardCharsets.UTF_8));
+        File tmp = tempFolder.newFile();
+        Files.write(tmp.toPath(), "invalid".getBytes(StandardCharsets.UTF_8));
+        assertEquals(Rclone.UnlockResult.INVALID_CONFIG, Rclone.installDecryptedConfig(tmp, original, false));
+        assertFalse(tmp.exists());
+        assertEquals("encrypted", new String(Files.readAllBytes(original.toPath()), StandardCharsets.UTF_8));
+
+        Files.write(tmp.toPath(), "valid".getBytes(StandardCharsets.UTF_8));
+        assertEquals(Rclone.UnlockResult.SAVE_FAILED, Rclone.installDecryptedConfig(tmp, tempFolder.newFolder(), true));
+        assertFalse(tmp.exists());
+        Files.write(tmp.toPath(), "valid".getBytes(StandardCharsets.UTF_8));
+        assertEquals(Rclone.UnlockResult.SUCCESS, Rclone.installDecryptedConfig(tmp, original, true));
+        assertEquals("valid", new String(Files.readAllBytes(original.toPath()), StandardCharsets.UTF_8));
+    }
+
+    @Test
     public void resolveSafeDownloadTargetBlocksTraversalAndAcceptsNormalFiles() throws IOException {
         File base = tempFolder.newFolder("downloads");
         assertNull(Rclone.resolveSafeDownloadTarget(base.getAbsolutePath(), "../evil.apk", false));

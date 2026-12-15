@@ -35,6 +35,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Rclone.RCLONE_CONFIG_NAME_KEY
@@ -605,7 +606,7 @@ class DynamicRemoteConfigFragment : Fragment() {
 
         val options = java.util.ArrayList<String>()
         val name: String = mRemoteName?.text.toString().trim()
-        if (name.isEmpty() || name.startsWith("-") || !name.matches(Regex("^[A-Za-z0-9_][A-Za-z0-9_. -]*$"))) {
+        if (!Importer.isSafeRemoteName(name)) {
             remoteNameLayout.error = getString(R.string.remote_name_error)
             if (remoteNameLayout.isShown) {
                 mRemoteName?.requestFocus()

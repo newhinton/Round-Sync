@@ -12,6 +12,16 @@ public class ImporterTest {
     private static final String DATA_DIR = "/data/user/0/de.schuelken.cloudbridge";
 
     @Test
+    public void acceptsRcloneNamesAndRejectsFlagsAndPaths() {
+        for (String name : new String[]{"Облако", "Диск-1", "東京 ２", "a+b@example", ".hidden", "_drive"}) {
+            assertTrue(name, Importer.isSafeRemoteName(name));
+        }
+        for (String name : new String[]{"", " ", " drive", "drive ", "-flag", "a/b", "a:b", "a\\b", "a\nb", "a\tb"}) {
+            assertFalse(name, Importer.isSafeRemoteName(name));
+        }
+    }
+
+    @Test
     public void failsClosedWhenInternalDataDirMissing() {
         Task task = new Task(1L);
         task.setRemoteId("gdrive");

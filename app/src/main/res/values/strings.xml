@@ -109,6 +109,8 @@
     <string name="config_password_protected">Configuration file is password protected</string>
     <string name="please_enter_password">Enter your password</string>
     <string name="working">Working</string>
+    <string name="config_unlock_invalid">The password worked, but the configuration failed validation. Check remote names and local paths before importing it again.</string>
+    <string name="config_unlock_save_failed">The password worked, but CloudBridge could not save the unlocked configuration.</string>
     <string name="error_unlocking_config">Error unlocking configuration</string>
     <string name="locked_configuration_password">Locked configuration password</string>
     <string name="configuration_is_password_protected">Configuration is password protected</string>
@@ -198,7 +200,7 @@
     <string name="file_picker_root_title">Device storage</string>
     <string name="remote_display_name">Display name</string>
     <string name="remote_name_hint">Name</string>
-    <string name="remote_name_error">Start with a letter, number or underscore. You can also use spaces, hyphens and periods after the first character.</string>
+    <string name="remote_name_error">Use letters, numbers, underscores, periods, + or @. Spaces and hyphens are allowed inside the name.</string>
     <string name="waiting_for_code">Waiting for code</string>
     <string name="open_browser">Open browser</string>
     <string name="provider_ftp">FTP</string>

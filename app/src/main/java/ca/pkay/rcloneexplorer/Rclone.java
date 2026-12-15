@@ -1006,6 +1006,7 @@ public class Rclone {
 
     /** Returns the cached rclone config dump, fetching and caching it on first use. */
     private JSONObject getCachedRemotesConfig() {
+        if (isConfigEncrypted()) return null;
         File confFile = new File(rcloneConf);
         long mtime = confFile.lastModified();
         long length = confFile.length();
@@ -1272,6 +1273,7 @@ public class Rclone {
 
     @Nullable
     public HashMap<String, String> getConfig(String name) {
+        if (isConfigEncrypted()) return null;
         String[] command = createCommand("--ask-password=false", "config", "dump");
         Process process = null;
         JSONObject configs = new JSONObject();
@@ -2300,6 +2302,7 @@ public class Rclone {
     }
 
     public String configDump() {
+        if (isConfigEncrypted()) return null;
         String[] command = createCommand("--ask-password=false", "config", "dump");
         Process process = null;
 
@@ -2447,23 +2450,30 @@ public class Rclone {
         }
     }
 
-    public Boolean isConfigEncrypted() {
-        if (!isConfigFileCreated()) {
-            return false;
-        }
-        String[] command = createCommand( "--ask-password=false", "listremotes");
-        Process process;
-        try {
-            process = getRuntimeProcess(command);
-            readProcessOutput(process, false);
-        } catch (IOException | InterruptedException e) {
-            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command));
-            return false;
-        }
-        return process.exitValue() != 0;
+    public boolean isConfigEncrypted() {
+        return hasEncryptedHeader(new File(rcloneConf));
     }
 
-    public Boolean decryptConfig(String password) {
+    // Match rclone's first non-comment line without launching a process for each lookup.
+    static boolean hasEncryptedHeader(File config) {
+        if (!config.exists()) return false;
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(config), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith(";") || line.startsWith("#")) continue;
+                return line.startsWith("RCLONE_ENCRYPT_V");
+            }
+        } catch (IOException e) {
+            FLog.e(TAG, "Cannot read config header", e);
+        }
+        return false;
+    }
+
+    public enum UnlockResult { SUCCESS, DECRYPT_FAILED, INVALID_CONFIG, SAVE_FAILED }
+
+    public UnlockResult decryptConfig(String password) {
         String[] command = createCommand("--ask-password=false", "config", "show");
         String[] environmentalVars = {"RCLONE_CONFIG_PASS=" + password};
         Process process;
@@ -2472,10 +2482,10 @@ public class Rclone {
             process = getRuntimeProcess(command, environmentalVars);
         } catch (IOException e) {
             FLog.e(TAG, "decryptConfig: error running rclone", e);
-            return false;
+            return UnlockResult.DECRYPT_FAILED;
         }
 
-        Thread stderrDrain = drainStreamAsync(process.getErrorStream(), "rclone-decrypt-stderr");
+        collectDiagnostics(process);
         ArrayList<String> result = new ArrayList<>();
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
@@ -2485,23 +2495,26 @@ public class Rclone {
             }
         } catch (IOException e) {
             FLog.e(TAG, "decryptConfig: error copying rclone stdout", e);
+            discardDiagnostics(process);
             process.destroy();
-            return false;
+            return UnlockResult.DECRYPT_FAILED;
         }
 
         try {
             process.waitFor();
-            stderrDrain.join(1000);
         } catch (InterruptedException e) {
+            discardDiagnostics(process);
             process.destroy();
             Thread.currentThread().interrupt();
             FLog.e(TAG, "decryptConfig: error waiting for rclone", e);
-            return false;
+            return UnlockResult.DECRYPT_FAILED;
         }
 
         if (process.exitValue() != 0) {
-            return false;
+            logErrorOutput(process);
+            return UnlockResult.DECRYPT_FAILED;
         }
+        discardDiagnostics(process);
 
         String appsFileDir = context.getFilesDir().getPath();
         File file = new File(appsFileDir, "rclone.conf");
@@ -2524,21 +2537,24 @@ public class Rclone {
                 }
                 outputStreamWriter.flush();
             }
-            if (!isValidConfig(tmpFile.getAbsolutePath())) {
-                tmpFile.delete();
-                return false;
+            UnlockResult outcome = installDecryptedConfig(tmpFile, file, isValidConfig(tmpFile.getAbsolutePath()));
+            if (outcome == UnlockResult.SUCCESS) {
+                invalidateRemotesCache();
+            } else {
+                FLog.w(TAG, "decryptConfig: " + outcome);
             }
-            if (!tmpFile.renameTo(file)) {
-                tmpFile.delete();
-                return false;
-            }
+            return outcome;
         } catch (IOException e) {
             FLog.e(TAG, "decryptConfig: error writing config", e);
             tmpFile.delete();
-            return false;
+            return UnlockResult.SAVE_FAILED;
         }
-        invalidateRemotesCache();
-        return true;
+    }
+
+    static UnlockResult installDecryptedConfig(File tmpFile, File file, boolean valid) {
+        if (valid && tmpFile.renameTo(file)) return UnlockResult.SUCCESS;
+        tmpFile.delete();
+        return valid ? UnlockResult.SAVE_FAILED : UnlockResult.INVALID_CONFIG;
     }
 
     public boolean isConfigFileCreated() {
@@ -2798,12 +2814,9 @@ public class Rclone {
                     if (line.contains("could not parse line")) {
                         valid = false;
                     }
-                    String trimmed = line.trim();
-                    if (trimmed.endsWith(":")) {
-                        String remoteName = trimmed.substring(0, trimmed.length() - 1);
-                        if (remoteName.isEmpty() || remoteName.startsWith("-") || !remoteName.matches("^[A-Za-z0-9_][A-Za-z0-9_. -]*$")) {
-                            valid = false;
-                        }
+                    if (line.endsWith(":") && !Importer.isSafeRemoteName(line.substring(0, line.length() - 1))) {
+                        FLog.w(TAG, "isValidConfig: rejected invalid remote name");
+                        valid = false;
                     }
                 }
             }

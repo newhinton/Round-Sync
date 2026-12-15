@@ -221,10 +221,9 @@ public class MainActivity extends AppCompatActivity
                 handleIntentAction(intent);
             }
             pinRemotesToDrawer();
+            new TriggerService(context).queueTrigger();
         }
         updatePermissionFragmentVisibility();
-        TriggerService triggerService = new TriggerService(context);
-        triggerService.queueTrigger();
 
         // Schedule Session Guardian Worker for proactive session health monitoring
         ca.pkay.rcloneexplorer.workmanager.SessionGuardianScheduler.schedule(this);
@@ -1184,7 +1183,7 @@ public class MainActivity extends AppCompatActivity
     }
 
     @SuppressLint("StaticFieldLeak")
-    private class DecryptConfig extends AsyncTask<String, Void, Boolean> {
+    private class DecryptConfig extends AsyncTask<String, Void, Rclone.UnlockResult> {
 
         private LoadingDialog loadingDialog;
 
@@ -1198,18 +1197,26 @@ public class MainActivity extends AppCompatActivity
         }
 
         @Override
-        protected Boolean doInBackground(String... strings) {
+        protected Rclone.UnlockResult doInBackground(String... strings) {
             return rclone.decryptConfig(strings[0]);
         }
 
         @Override
-        protected void onPostExecute(Boolean success) {
-            super.onPostExecute(success);
+        protected void onPostExecute(Rclone.UnlockResult result) {
+            super.onPostExecute(result);
             Dialogs.dismissSilently(loadingDialog);
-            if (!success) {
+            if (result == Rclone.UnlockResult.DECRYPT_FAILED) {
                 Toast.makeText(context, getString(R.string.error_unlocking_config), Toast.LENGTH_LONG).show();
                 askForConfigPassword();
+            } else if (result != Rclone.UnlockResult.SUCCESS) {
+                int message = result == Rclone.UnlockResult.INVALID_CONFIG
+                        ? R.string.config_unlock_invalid : R.string.config_unlock_save_failed;
+                new MaterialAlertDialogBuilder(context)
+                        .setMessage(message)
+                        .setPositiveButton(R.string.okay_confirmation, null)
+                        .show();
             } else {
+                new TriggerService(context).queueTrigger();
                 findViewById(R.id.locked_config).setVisibility(View.GONE);
                 finishConfigImport();
                 requestPermissions();

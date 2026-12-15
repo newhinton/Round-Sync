@@ -1,0 +1,1 @@
+Fixed a password prompt loop for encrypted configurations with Unicode remote names or names containing + or @. CloudBridge now explains when a correct password is followed by a validation or save failure. Remote lookups skip locked configurations.

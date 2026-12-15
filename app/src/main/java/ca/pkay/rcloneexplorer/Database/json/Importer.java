@@ -23,8 +23,9 @@ import ca.pkay.rcloneexplorer.Items.Trigger;
 
 public class Importer {
 
+    // Equivalent to rclone fs/fspath.configNameRe, with a single optional separator group.
     private static final Pattern SAFE_REMOTE_NAME_PATTERN =
-            Pattern.compile("^[A-Za-z0-9_][A-Za-z0-9_. -]*$");
+            Pattern.compile("^[\\p{L}\\p{N}_.+@]+(?:[ -][\\p{L}\\p{N}_.+@ -]*[\\p{L}\\p{N}_.+@-])?$");
 
     public static void importJson(String json, Context context) throws JSONException {
         validateJson(json);
